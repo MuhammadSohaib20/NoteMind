@@ -11,7 +11,18 @@ interface BenchmarkMetric {
 }
 
 const BASE_URL = process.env.TARGET_URL || 'http://127.0.0.1:3000';
-const JWT_SECRET = process.env.JWT_SECRET || '3def721749e6a2a0873842b2f23a2dc251e69d89cd7e86caed93f85f5f38cb2ae890a41d580d24ab298c0c1a1c410ec1';
+
+// Never hard-code this. The previous fallback committed a real signing key to
+// git history, so the variable is now required: a misconfigured run must fail
+// loudly instead of quietly signing tokens with a leaked secret.
+const JWT_SECRET = process.env.JWT_SECRET;
+if (!JWT_SECRET) {
+  console.error(
+    'JWT_SECRET is required to mint a load-test token. Set it in the environment ' +
+      '(see .env.example); it is deliberately not committed.'
+  );
+  process.exit(1);
+}
 
 async function request(url: string, options: any = {}): Promise<{ status: number; durationMs: number; data: any }> {
   const start = Date.now();
