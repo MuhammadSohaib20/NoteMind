@@ -7,11 +7,16 @@
 
   // Only the Vite build output is uploaded. Deploying the source folder was
   // what produced the blank page (the browser was served /src/main.tsx).
+  //
+  // /assets/* must run through the Worker as well: the Worker is what sets
+  // `Cache-Control: public, max-age=31536000, immutable` on hashed bundles.
+  // Without it Cloudflare serves those files from the asset layer directly and
+  // the Worker (and its header) is never reached.
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/health"]
+    "run_worker_first": ["/api/*", "/health", "/assets/*"]
   },
 
   // The Express API is the Render service defined in ../render.yaml. The URL
