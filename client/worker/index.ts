@@ -39,13 +39,37 @@ function json(body: unknown, status: number): Response {
   });
 }
 
+const IMMUTABLE_ASSET_PREFIX = "/assets/";
+
+/**
+ * Vite writes a content hash into every filename under /assets, so a file can
+ * never change while keeping the same URL. Those responses are safe to cache
+ * for a year without revalidation. Everything else (index.html and the SPA
+ * fallback) must keep revalidating, otherwise a deploy would keep serving the
+ * previous bundle to returning visitors.
+ */
+function withAssetCacheHeaders(pathname: string, response: Response): Response {
+  if (!pathname.startsWith(IMMUTABLE_ASSET_PREFIX) || !response.ok) {
+    return response;
+  }
+
+  const headers = new Headers(response.headers);
+  headers.set("Cache-Control", "public, max-age=31536000, immutable");
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
 
     // Static assets (and client-side routes, via SPA fallback).
     if (!isApiPath(url.pathname)) {
-      return env.ASSETS.fetch(request);
+      const assetResponse = await env.ASSETS.fetch(request);
+      return withAssetCacheHeaders(url.pathname, assetResponse);
     }
 
     if (!env.API_ORIGIN) {
