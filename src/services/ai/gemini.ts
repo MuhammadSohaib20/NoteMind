@@ -208,7 +208,7 @@ export class GeminiGenerationProvider implements GenerationProvider {
         });
       },
       {
-        attempts: aiConfig.maxAttempts,
+        attempts: aiConfig.genAttempts,
         label: 'gemini.generateContent',
       }
     );

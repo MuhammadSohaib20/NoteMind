@@ -73,7 +73,7 @@ export class GroqGenerationProvider implements GenerationProvider {
         return (await httpResponse.json()) as any;
       },
       {
-        attempts: aiConfig.maxAttempts,
+        attempts: aiConfig.genAttempts,
         label: 'groq.chat.completions',
       }
     );

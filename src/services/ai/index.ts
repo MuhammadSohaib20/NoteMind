@@ -4,6 +4,7 @@ import { EmbeddingCache } from './cache';
 import { chunkText, TextChunk } from './chunker';
 import { GeminiEmbeddingProvider, GeminiGenerationProvider } from './gemini';
 import { GroqGenerationProvider } from './groq';
+import { extractStatus } from './http';
 import { EmbedInput, EmbedTask, EmbeddingProvider, GenerationProvider, GenerationRequest, StreamEvent } from './types';
 
 export * from './types';
@@ -13,10 +14,36 @@ export { l2Normalize } from './gemini';
 let embeddingProvider: EmbeddingProvider | null | undefined;
 let generationProvider: GenerationProvider | null | undefined;
 let cache: EmbeddingCache | undefined;
-const unusableGenerationModels = new Set<string>();
+/**
+ * Models that recently failed with a 5xx, a 429 or a timeout, mapped to the
+ * epoch-ms at which they may be probed again. A plain Set would disable a
+ * model for the life of the process, turning one bad minute into a permanent
+ * downgrade; no marker at all re-pays the full timeout on every request.
+ */
+const unusableGenerationModels = new Map<string, number>();
 
-export function markGenerationModelUnusable(model: string): void {
-  if (model) unusableGenerationModels.add(model);
+export function markGenerationModelUnusable(
+  model: string,
+  cooldownMs: number = aiConfig.genCooldownMs
+): void {
+  if (model) unusableGenerationModels.set(model, Date.now() + cooldownMs);
+}
+
+function isGenerationModelUnusable(model: string): boolean {
+  const until = unusableGenerationModels.get(model);
+  if (until === undefined) return false;
+  if (Date.now() >= until) {
+    unusableGenerationModels.delete(model);
+    return false;
+  }
+  return true;
+}
+
+/** 5xx, 429 and timeouts mean the model is unavailable, not that the request was bad. */
+function isCapacityFailure(error: unknown): boolean {
+  const status = extractStatus(error);
+  if (status === undefined) return true; // timeouts and empty responses carry no status
+  return status === 408 || status === 429 || status >= 500;
 }
 
 /**
@@ -65,7 +92,7 @@ export function getEmbeddingProvider(): EmbeddingProvider | null {
  * Generation provider with an automatic fallback chain:
  * primary model -> cheaper Gemini model -> Groq (if configured).
  */
-class ResilientGenerationProvider implements GenerationProvider {
+export class ResilientGenerationProvider implements GenerationProvider {
   readonly name = 'resilient';
   readonly model: string;
 
@@ -76,16 +103,28 @@ class ResilientGenerationProvider implements GenerationProvider {
   async generate(request: GenerationRequest): Promise<string> {
     let lastError: unknown;
 
-    for (let i = 0; i < this.chain.length; i++) {
-      const provider = this.chain[i];
+    for (const provider of this.chain) {
+      if (isGenerationModelUnusable(provider.model)) {
+        console.warn(
+          `[ai] skipping generation model "${provider.model}": cooling down after a recent failure`
+        );
+        continue;
+      }
+
+      const startedAt = Date.now();
       try {
-        return await provider.generate(request);
+        const answer = await provider.generate(request);
+        console.info(
+          `[ai] answered with "${provider.model}" in ${Date.now() - startedAt}ms`
+        );
+        return answer;
       } catch (error) {
         lastError = error;
         console.warn(
-          `[ai] generation provider "${provider.name}" (${provider.model}) failed: ` +
-            `${(error as Error).message}`
+          `[ai] generation provider "${provider.name}" (${provider.model}) failed after ` +
+            `${Date.now() - startedAt}ms: ${(error as Error).message}`
         );
+        if (isCapacityFailure(error)) markGenerationModelUnusable(provider.model);
       }
     }
 
@@ -98,7 +137,12 @@ class ResilientGenerationProvider implements GenerationProvider {
     let lastError: unknown;
 
     for (const provider of this.chain) {
-      if (unusableGenerationModels.has(provider.model)) continue;
+      if (isGenerationModelUnusable(provider.model)) {
+        console.warn(
+          `[ai] skipping generation model "${provider.model}": cooling down after a recent failure`
+        );
+        continue;
+      }
       let emitted = false;
       const startedAt = Date.now();
       const stream = provider.generateStream
@@ -111,16 +155,18 @@ class ResilientGenerationProvider implements GenerationProvider {
           yield event;
         }
         if (!emitted) throw new Error('Generation provider returned an empty streamed response');
+        console.info(
+          `[ai] streamed answer via "${provider.model}" in ${Date.now() - startedAt}ms`
+        );
         return;
       } catch (error) {
         lastError = error;
         console.warn(
-          `[ai] streamed generation via "${provider.name}" (${provider.model}) failed: ` +
-            `${(error as Error).message}`
+          `[ai] streamed generation via "${provider.name}" (${provider.model}) failed after ` +
+            `${Date.now() - startedAt}ms: ${(error as Error).message}`
         );
         if (emitted) yield { type: 'restart', reason: provider.name };
-        const elapsed = Date.now() - startedAt;
-        if (!emitted && elapsed >= 5000) markGenerationModelUnusable(provider.model);
+        if (!emitted) markGenerationModelUnusable(provider.model);
       }
     }
 

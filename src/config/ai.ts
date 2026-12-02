@@ -63,18 +63,36 @@ export const aiConfig = {
   timeoutMs: int('AI_TIMEOUT_MS', 30000),
 
   /**
-   * Per-attempt timeout for generation. Long answers on the free tier can
-   * legitimately take a minute, so generation gets a more generous budget
-   * than the near-instant embedding calls.
+   * Per-attempt timeout for generation. A healthy free-tier model answers in
+   * seconds. The old 60s budget let a single 503 "high demand" response hold
+   * the request for a minute before the chain could try the next model, so
+   * three attempts burned ~90s and the fallback never got a turn. 20s is long
+   * enough for a normal answer and short enough that a dead primary cannot
+   * starve the fallback.
    */
-  genTimeoutMs: int('AI_GEN_TIMEOUT_MS', 60000),
+  genTimeoutMs: int('AI_GEN_TIMEOUT_MS', 20000),
+
+  /**
+   * Attempts per generation model. One: the provider chain is the retry, and
+   * retrying the same overloaded model just re-queues behind the same 503.
+   * A different model is a better second attempt than the same one.
+   */
+  genAttempts: int('AI_GEN_ATTEMPTS', 1),
+
+  /**
+   * How long a model that failed with a 5xx or a timeout is skipped before it
+   * is probed again. A permanent marker turns one bad minute into a permanent
+   * downgrade; no marker at all re-pays the timeout on every request.
+   */
+  genCooldownMs: int('AI_GEN_COOLDOWN_MS', 300000),
 
   /**
    * Hard cap for one /rag/ask generation across the whole provider chain.
-   * Past this the controller serves the extractive fallback answer, so the
-   * chat can never spin forever.
+   * Sized so all three models get a full per-attempt budget (3 x 20s) before
+   * the extractive fallback answers, so the last model is never cut off by
+   * the deadline that the first model consumed.
    */
-  genDeadlineMs: int('AI_GEN_DEADLINE_MS', 120000),
+  genDeadlineMs: int('AI_GEN_DEADLINE_MS', 70000),
 
   /**
    * Minimum cosine similarity for a chunk to be considered relevant.
