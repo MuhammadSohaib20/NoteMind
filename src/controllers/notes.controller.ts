@@ -337,10 +337,17 @@ export async function listNotes(
 
     if (cursor) {
       params.push(cursor);
-      query += ` AND n.created_at < (SELECT created_at FROM "notes" WHERE id = $${params.length})`;
+      // Keyset pagination must use the same key as the ORDER BY. This used to
+      // compare created_at while the page was ordered by updated_at, so a note
+      // edited after creation moved between pages: it could be returned twice
+      // or skipped entirely. The id tiebreaker makes the order total, which is
+      // what stops notes with identical timestamps from colliding.
+      query += ` AND (n.updated_at, n.id) < (
+        SELECT updated_at, id FROM "notes" WHERE id = $${params.length}
+      )`;
     }
 
-    query += ` GROUP BY n.id, c.name ORDER BY n.updated_at DESC, n.created_at DESC LIMIT $${params.length + 1};`;
+    query += ` GROUP BY n.id, c.name ORDER BY n.updated_at DESC, n.id DESC LIMIT $${params.length + 1};`;
     params.push(pageSize + 1);
 
     const result = await db.query(query, params);
