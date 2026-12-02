@@ -1,0 +1,181 @@
+name: NoteMind Load Test
+
+# Manual load tests against the live deployment.
+#
+# The baseline run needs both replicas up. The failover run suspends replica B
+# thirty seconds into a two-minute health probe and then resumes it, so the
+# evidence shows what a user sees while a replica disappears.
+#
+# These run from GitHub Actions rather than from a laptop. The operator's home
+# connection produced multi-second TCP stalls that had nothing to do with the
+# API (the server reported p95 well under 10 ms while the client saw 4-6 s
+# tails), and a latency threshold measured through that connection is not
+# evidence about the service. A datacenter runner makes the measurement
+# reproducible and keeps the raw k6 output as a workflow artifact.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "baseline (both replicas) or failover (suspend replica B mid-run)"
+        type: choice
+        options:
+          - baseline
+          - failover
+        default: baseline
+      target_url:
+        description: "Base URL under test"
+        type: string
+        default: "https://notemind.sohaibzaheer1987.workers.dev"
+      expect_replicas:
+        description: "Replicas that must serve traffic (2 for the baseline)"
+        type: string
+        default: "2"
+      replica_b_service_id:
+        description: "Render service suspended during the failover run"
+        type: string
+        default: "srv-dc7ru9ek1f9s73b344q0"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: notemind-load-test
+  cancel-in-progress: false
+
+jobs:
+  load-test:
+    name: k6 ${{ inputs.mode }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      MODE: ${{ inputs.mode }}
+      TARGET_URL: ${{ inputs.target_url }}
+      EXPECT_REPLICAS: ${{ inputs.expect_replicas }}
+      REPLICA_B_SERVICE_ID: ${{ inputs.replica_b_service_id }}
+      RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+
+    steps:
+      - name: Check out the commit under test
+        uses: actions/checkout@v4
+
+      - name: Install k6 2.4.0
+        run: |
+          curl -sSL https://github.com/grafana/k6/releases/download/v2.4.0/k6-v2.4.0-linux-amd64.tar.gz -o /tmp/k6.tgz
+          tar -xzf /tmp/k6.tgz -C /tmp
+          sudo install /tmp/k6-v2.4.0-linux-amd64/k6 /usr/local/bin/k6
+          k6 version
+
+      - name: Wake both API replicas
+        run: |
+          mkdir -p results
+          for url in https://notemind-api-7wc5.onrender.com/health https://notemind-api-b.onrender.com/health; do
+            for attempt in 1 2 3; do
+              code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 120 "$url" || true)
+              echo "$url attempt $attempt -> $code"
+              if [ "$code" = "200" ]; then
+                break
+              fi
+              sleep 5
+            done
+          done
+
+      - name: Record run metadata and pre-run dashboard
+        run: |
+          {
+            echo "{"
+            echo "  \"mode\": \"$MODE\","
+            echo "  \"target\": \"$TARGET_URL\","
+            echo "  \"expectReplicas\": \"$EXPECT_REPLICAS\","
+            echo "  \"commit\": \"$GITHUB_SHA\","
+            echo "  \"runId\": \"$GITHUB_RUN_ID\","
+            echo "  \"startedAt\": \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\""
+            echo "}"
+          } > results/meta.json
+          curl -sS --max-time 60 "$TARGET_URL/ops.json" -o results/ops-before.json
+
+      - name: k6 baseline (both replicas)
+        if: inputs.mode == 'baseline'
+        shell: bash
+        run: |
+          set +e
+          k6 run \
+            -e TARGET_URL="$TARGET_URL" \
+            -e EXPECT_REPLICAS="$EXPECT_REPLICAS" \
+            --summary-export results/summary.json \
+            --out csv=results/requests.csv \
+            tests/load/k6-load-test.js 2>&1 | tee results/k6.log
+          code=${PIPESTATUS[0]}
+          echo "k6 exited $code"
+          exit $code
+
+      - name: k6 failover (suspend replica B mid-run)
+        if: inputs.mode == 'failover'
+        shell: bash
+        run: |
+          set -uo pipefail
+
+          suspend() {
+            curl -sS -X POST --max-time 60 \
+              -H "Authorization: Bearer $RENDER_API_KEY" \
+              -H "Accept: application/json" \
+              "https://api.render.com/v1/services/$REPLICA_B_SERVICE_ID/suspend"
+          }
+          resume() {
+            curl -sS -X POST --max-time 60 \
+              -H "Authorization: Bearer $RENDER_API_KEY" \
+              -H "Accept: application/json" \
+              "https://api.render.com/v1/services/$REPLICA_B_SERVICE_ID/resume"
+          }
+          # Replica B comes back even when k6 fails: leaving production on one
+          # replica because a test went red would be the wrong trade.
+          trap 'echo "resuming replica B"; resume > results/resume.json; echo resumed' EXIT
+
+          k6 run \
+            -e TARGET_URL="$TARGET_URL" \
+            --summary-export results/summary.json \
+            --out csv=results/requests.csv \
+            tests/load/k6-failover.js > results/k6.log 2>&1 &
+          k6_pid=$!
+
+          echo "k6 started (pid $k6_pid); suspending replica B in 30s"
+          sleep 30
+          echo "suspend requested at $(date -u +%H:%M:%S)"
+          suspend | tee results/suspend.json
+
+          # Render reports "suspending" before it reports "suspended". Waiting
+          # for the transition makes the timeline in the report accurate.
+          for attempt in $(seq 1 20); do
+            state=$(curl -sS --max-time 30 \
+              -H "Authorization: Bearer $RENDER_API_KEY" \
+              "https://api.render.com/v1/services/$REPLICA_B_SERVICE_ID" | jq -r '.suspended')
+            echo "replica B state: $state"
+            if [ "$state" != "not_suspended" ]; then
+              break
+            fi
+            sleep 3
+          done
+
+          sleep 20
+          curl -sS --max-time 60 "$TARGET_URL/ops.json" -o results/ops-during.json
+
+          if wait "$k6_pid"; then
+            code=0
+          else
+            code=$?
+          fi
+          echo "k6 exited $code"
+          exit $code
+
+      - name: Snapshot the dashboard after the run
+        if: always()
+        run: curl -sS --max-time 60 "$TARGET_URL/ops.json" -o results/ops-after.json || true
+
+      - name: Upload k6 evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: k6-${{ inputs.mode }}-${{ github.run_id }}
+          path: results/
+          retention-days: 30
+          if-no-files-found: warn
