@@ -101,18 +101,21 @@ function round(value: number): number {
 
 /**
  * Group a request path into the coarse buckets the dashboard displays.
- * Query strings are already removed by Express's `req.path`.
+ * Express's `req.path` can carry the query string depending on where the
+ * middleware sits, so strip it here rather than relying on the caller.
  */
 export function classifyRoute(pathname: string): RouteGroup {
-  if (pathname === '/health') return 'health';
-  if (pathname === '/api/v1/auth' || pathname.startsWith('/api/v1/auth/')) return 'auth';
-  if (pathname === '/api/v1/notes' || pathname.startsWith('/api/v1/notes/')) return 'notes';
-  if (pathname === '/api/v1/collections' || pathname.startsWith('/api/v1/collections/')) {
+  const path = pathname.split('?')[0];
+
+  if (path === '/health') return 'health';
+  if (path === '/api/v1/auth' || path.startsWith('/api/v1/auth/')) return 'auth';
+  if (path === '/api/v1/notes' || path.startsWith('/api/v1/notes/')) return 'notes';
+  if (path === '/api/v1/collections' || path.startsWith('/api/v1/collections/')) {
     return 'collections';
   }
-  if (pathname === '/api/v1/tags' || pathname.startsWith('/api/v1/tags/')) return 'tags';
-  if (pathname === '/api/v1/rag' || pathname.startsWith('/api/v1/rag/')) return 'rag';
-  if (pathname === '/api/v1/ops' || pathname.startsWith('/api/v1/ops/')) return 'ops';
+  if (path === '/api/v1/tags' || path.startsWith('/api/v1/tags/')) return 'tags';
+  if (path === '/api/v1/rag' || path.startsWith('/api/v1/rag/')) return 'rag';
+  if (path === '/api/v1/ops' || path.startsWith('/api/v1/ops/')) return 'ops';
   return 'other';
 }
 
@@ -193,7 +196,9 @@ export function metricsMiddleware(
   const start = process.hrtime.bigint();
   res.on('finish', () => {
     const durationMs = Number(process.hrtime.bigint() - start) / 1e6;
-    recordRequest(req.path, res.statusCode, durationMs);
+    // originalUrl keeps the mount path (/api/v1/notes) and the query string;
+    // classifyRoute strips the query.
+    recordRequest(req.originalUrl || req.path, res.statusCode, durationMs);
   });
   next();
 }

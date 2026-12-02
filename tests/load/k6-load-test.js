@@ -59,10 +59,14 @@ export const options = {
     crud: {
       executor: 'ramping-vus',
       startVUs: 0,
+      // 20 VUs, not 40: the first run hit Windows socket exhaustion near the
+      // end of the ramp and produced transport resets that had nothing to do
+      // with the API. 20 VUs still produces ~20 requests/second across the
+      // fleet and keeps the client below that limit.
       stages: [
-        { duration: '15s', target: 10 },
-        { duration: '45s', target: 20 },
-        { duration: '15s', target: 40 },
+        { duration: '15s', target: 5 },
+        { duration: '30s', target: 10 },
+        { duration: '30s', target: 20 },
         { duration: '15s', target: 0 },
       ],
       exec: 'notesCrud',
@@ -259,14 +263,19 @@ export function ragAsk(data) {
   ragLatency.add(res.timings.duration);
   recordReplica(res);
 
-  let degraded = true;
+  // A transport or HTTP failure is already counted by http_req_failed; it is
+  // not a "degraded answer". Only a 200 response can be degraded.
+  let degraded = false;
   let answered = false;
-  try {
-    degraded = res.json('data.degraded') === true;
-    const answer = res.json('data.answer');
-    answered = typeof answer === 'string' && answer.length > 0;
-  } catch {
-    // Non-JSON body: leave degraded=true so the threshold fails loudly.
+  if (res.status === 200) {
+    try {
+      degraded = res.json('data.degraded') === true;
+      const answer = res.json('data.answer');
+      answered = typeof answer === 'string' && answer.length > 0;
+    } catch {
+      // A 200 with an unparseable body is a degraded answer.
+      degraded = true;
+    }
   }
 
   ragDegraded.add(degraded);
@@ -274,6 +283,6 @@ export function ragAsk(data) {
   check(res, {
     'rag 200': (r) => r.status === 200,
     'rag answered': () => answered,
-    'rag not degraded': () => degraded === false,
+    'rag not degraded': (r) => r.status !== 200 || degraded === false,
   });
 }

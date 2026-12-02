@@ -14,6 +14,7 @@ describe('request metrics', () => {
     expect(classifyRoute('/health')).toBe('health');
     expect(classifyRoute('/api/v1/auth/login')).toBe('auth');
     expect(classifyRoute('/api/v1/notes')).toBe('notes');
+    expect(classifyRoute('/api/v1/notes?limit=20')).toBe('notes');
     expect(classifyRoute('/api/v1/notes/abc/permanent')).toBe('notes');
     expect(classifyRoute('/api/v1/collections/1')).toBe('collections');
     expect(classifyRoute('/api/v1/tags')).toBe('tags');
