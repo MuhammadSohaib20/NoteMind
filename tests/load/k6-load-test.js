@@ -1,163 +1,241 @@
-import http from 'k6/http';
-import { check, group, sleep } from 'k6';
-import { Trend, Rate, Counter } from 'k6/metrics';
+/**
+ * NoteMind load test (real k6).
+ *
+ * The previous version created a brand-new account on every VU iteration and
+ * put a single global `http_req_duration p(95)<600` threshold on the whole
+ * run. That threshold includes RAG calls, which wait on a language model, so
+ * it could never pass honestly — and the report that quoted it was written by
+ * hand rather than produced by k6.
+ *
+ * This script instead:
+ *   - creates one deterministic load-test account in `setup()` and reuses it;
+ *   - separates health, CRUD and RAG into their own scenarios so each gets a
+ *     latency budget that matches what it actually does;
+ *   - fails the run when RAG answers are degraded (the model path fell back to
+ *     pasted note text), which is the behaviour the supervisor flagged.
+ *
+ * Usage:
+ *   k6 run tests/load/k6-load-test.js
+ *   k6 run -e TARGET_URL=https://notemind-api-7wc5.onrender.com tests/load/k6-load-test.js
+ */
 
-// Custom metrics
-const healthLatency = new Trend('health_latency_ms');
-const authLatency = new Trend('auth_latency_ms');
-const notesListLatency = new Trend('notes_list_latency_ms');
-const ragAskLatency = new Trend('rag_ask_latency_ms');
-const errorRate = new Rate('api_error_rate');
-const successfulRequests = new Counter('successful_requests');
+import http from 'k6/http';
+import { check, fail, sleep } from 'k6';
+import { Trend, Rate } from 'k6/metrics';
+
+const healthLatency = new Trend('health_ms', true);
+const crudLatency = new Trend('crud_ms', true);
+const ragLatency = new Trend('rag_answer_ms', true);
+const ragDegraded = new Rate('rag_degraded');
+
+const BASE_URL =
+  __ENV.TARGET_URL || 'https://notemind.sohaibzaheer1987.workers.dev';
+const TEST_EMAIL = __ENV.LOAD_TEST_EMAIL || 'loadtest@notemind.internal';
+const TEST_PASSWORD = __ENV.LOAD_TEST_PASSWORD || 'LoadTest123!Secure';
 
 export const options = {
-  stages: [
-    { duration: '15s', target: 10 }, // Ramp-up to 10 concurrent users
-    { duration: '30s', target: 25 }, // Steady load with 25 VUs
-    { duration: '15s', target: 50 }, // Stress spike to 50 VUs
-    { duration: '10s', target: 0 },  // Ramp-down to 0
-  ],
+  scenarios: {
+    health: {
+      executor: 'constant-vus',
+      vus: 2,
+      duration: '90s',
+      exec: 'healthCheck',
+      tags: { scenario: 'health' },
+    },
+    crud: {
+      executor: 'ramping-vus',
+      startVUs: 0,
+      stages: [
+        { duration: '15s', target: 10 },
+        { duration: '45s', target: 20 },
+        { duration: '15s', target: 40 },
+        { duration: '15s', target: 0 },
+      ],
+      exec: 'notesCrud',
+      tags: { scenario: 'crud' },
+    },
+    rag: {
+      // 4 requests/minute keeps us under the free-tier Gemini limit
+      // (~10 RPM), because each RAG call spends one embedding and one
+      // generation request.
+      executor: 'constant-arrival-rate',
+      rate: 4,
+      timeUnit: '1m',
+      duration: '90s',
+      preAllocatedVUs: 2,
+      maxVUs: 4,
+      exec: 'ragAsk',
+      tags: { scenario: 'rag' },
+    },
+  },
   thresholds: {
-    http_req_duration: ['p(95)<600', 'p(99)<1500'], // 95% of requests < 600ms
-    api_error_rate: ['rate<0.02'],                  // Less than 2% errors allowed
-    health_latency_ms: ['p(95)<150'],              // Health probe must stay fast (<150ms)
-    notes_list_latency_ms: ['p(95)<400'],          // Paginated queries under 400ms
+    // Each endpoint is judged against its own job.
+    'http_req_duration{scenario:health}': ['p(95)<500'],
+    'http_req_duration{scenario:crud}': ['p(95)<800', 'p(99)<2000'],
+    // RAG waits on a model. 15s p95 is generous for a real answer and still
+    // fails the 92s call that the old report marked as PASS.
+    'http_req_duration{scenario:rag}': ['p(95)<15000', 'p(99)<30000'],
+    'http_req_failed{scenario:health}': ['rate<0.01'],
+    'http_req_failed{scenario:crud}': ['rate<0.02'],
+    'http_req_failed{scenario:rag}': ['rate<0.05'],
+    // A degraded answer means the user got pasted note text, not a model
+    // answer. That is a product failure, not a slow success.
+    rag_degraded: ['rate<0.05'],
   },
 };
 
-const BASE_URL = __ENV.TARGET_URL || 'http://localhost:3000';
+const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
-export default function () {
-  // 1. Healthcheck & Database Connection Check
-  group('01_Healthcheck', () => {
-    const res = http.get(`${BASE_URL}/health`);
-    const isOk = check(res, {
-      'health status 200': (r) => r.status === 200,
-      'db status ok': (r) => {
-        try {
-          return JSON.parse(r.body).database === 'ok';
-        } catch {
-          return false;
-        }
-      },
-    });
+function authHeaders(token) {
+  return { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` };
+}
 
-    healthLatency.add(res.timings.duration);
-    if (!isOk) errorRate.add(1);
-    else successfulRequests.add(1);
-  });
+/** One account for the whole run, cleaned and reseeded each time. */
+export function setup() {
+  let res = http.post(
+    `${BASE_URL}/api/v1/auth/login`,
+    JSON.stringify({ email: TEST_EMAIL, password: TEST_PASSWORD }),
+    { headers: JSON_HEADERS, tags: { scenario: 'setup' } }
+  );
 
-  sleep(0.5);
-
-  // 2. User Authentication (Signup / Login)
-  let authToken = '';
-  const testEmail = `loadtest_${__VU}_${Date.now()}@notemind.internal`;
-  const testPassword = 'Password123!Secure';
-
-  group('02_Authentication', () => {
-    const signupPayload = JSON.stringify({
-      email: testEmail,
-      password: testPassword,
-    });
-
-    const signupRes = http.post(`${BASE_URL}/api/v1/auth/signup`, signupPayload, {
-      headers: { 'Content-Type': 'application/json' },
-    });
-
-    const signupOk = check(signupRes, {
-      'signup status 201': (r) => r.status === 201,
-      'token received': (r) => {
-        try {
-          const body = JSON.parse(r.body);
-          if (body.data?.token) {
-            authToken = body.data.token;
-            return true;
-          }
-          return false;
-        } catch {
-          return false;
-        }
-      },
-    });
-
-    authLatency.add(signupRes.timings.duration);
-    if (!signupOk) {
-      errorRate.add(1);
-    } else {
-      successfulRequests.add(1);
+  let token;
+  if (res.status === 200) {
+    token = res.json('data.token');
+  } else {
+    res = http.post(
+      `${BASE_URL}/api/v1/auth/signup`,
+      JSON.stringify({ email: TEST_EMAIL, password: TEST_PASSWORD }),
+      { headers: JSON_HEADERS, tags: { scenario: 'setup' } }
+    );
+    if (res.status !== 201) {
+      fail(`setup: could not create the load-test account (HTTP ${res.status}): ${res.body}`);
     }
-  });
-
-  if (!authToken) {
-    sleep(1);
-    return;
+    token = res.json('data.token');
   }
 
-  const authHeaders = {
-    'Content-Type': 'application/json',
-    Authorization: `Bearer ${authToken}`,
-  };
+  const auth = authHeaders(token);
 
-  sleep(0.5);
-
-  // 3. Notes CRUD & Listing with Cursor Pagination
-  group('03_Notes_Listing', () => {
-    // Create a note under load
-    const createPayload = JSON.stringify({
-      title: `Load Test Note VU ${__VU}`,
-      content: `Performance load testing content generated at ${new Date().toISOString()} for NoteMind vector evaluation.`,
-    });
-
-    const createRes = http.post(`${BASE_URL}/api/v1/notes`, createPayload, {
-      headers: authHeaders,
-    });
-
-    check(createRes, {
-      'note created 201': (r) => r.status === 201,
-    });
-
-    // Fetch notes list (cursor pagination & relations)
-    const listRes = http.get(`${BASE_URL}/api/v1/notes?limit=10`, {
-      headers: authHeaders,
-    });
-
-    const listOk = check(listRes, {
-      'notes list 200': (r) => r.status === 200,
-      'notes array returned': (r) => {
-        try {
-          return Array.isArray(JSON.parse(r.body).data?.notes);
-        } catch {
-          return false;
-        }
-      },
-    });
-
-    notesListLatency.add(listRes.timings.duration);
-    if (!listOk) errorRate.add(1);
-    else successfulRequests.add(1);
+  // Start from a clean slate so repeated runs do not accumulate notes.
+  const existing = http.get(`${BASE_URL}/api/v1/notes?limit=50`, {
+    headers: auth,
+    tags: { scenario: 'setup' },
   });
+  if (existing.status === 200) {
+    for (const note of existing.json('data') || []) {
+      http.del(`${BASE_URL}/api/v1/notes/${note.id}/permanent`, null, {
+        headers: auth,
+        tags: { scenario: 'setup' },
+      });
+    }
+  }
 
-  sleep(0.5);
+  const notes = [
+    {
+      title: 'Building C Facilities',
+      content:
+        'The lab access code for Building C is ZX-4471. The backup generator is tested every second Tuesday by the facilities team. The server room thermostat is set to 19 degrees Celsius.',
+    },
+    {
+      title: 'Database Backup Policy',
+      content:
+        'Production snapshots are taken every six hours and retained for thirty days. Restore drills run on the first Monday of each month and must report zero data loss.',
+    },
+    {
+      title: 'Incident Severity Levels',
+      content:
+        'Sev1 means a full outage and pages the on-call engineer immediately. Sev2 means a degraded feature and is answered within one hour. Sev3 is handled in the next working day.',
+    },
+  ];
 
-  // 4. RAG Vector Search & Ask Endpoint
-  group('04_Vector_RAG_Ask', () => {
-    const ragPayload = JSON.stringify({
-      question: 'What is the performance and scaling strategy for NoteMind?',
-      topK: 3,
-    });
+  const noteIds = [];
+  for (const note of notes) {
+    const created = http.post(
+      `${BASE_URL}/api/v1/notes`,
+      JSON.stringify({ collectionId: null, ...note }),
+      { headers: auth, tags: { scenario: 'setup' } }
+    );
+    if (created.status === 201) noteIds.push(created.json('data.id'));
+  }
 
-    const ragRes = http.post(`${BASE_URL}/api/v1/rag/ask`, ragPayload, {
-      headers: authHeaders,
-    });
+  if (noteIds.length === 0) {
+    fail('setup: could not create any notes for the load test');
+  }
 
-    const ragOk = check(ragRes, {
-      'rag response received': (r) => r.status === 200 || r.status === 429, // 429 is rate-limited (graceful handling)
-    });
+  // Index synchronously so the RAG scenario has something to retrieve.
+  const indexed = http.post(
+    `${BASE_URL}/api/v1/notes/index`,
+    JSON.stringify({ noteIds, force: false }),
+    { headers: auth, tags: { scenario: 'setup' } }
+  );
+  if (indexed.status !== 200) {
+    fail(`setup: indexing failed (HTTP ${indexed.status}): ${indexed.body}`);
+  }
 
-    ragAskLatency.add(ragRes.timings.duration);
-    if (!ragOk) errorRate.add(1);
-    else successfulRequests.add(1);
+  return { token, noteIds };
+}
+
+export function healthCheck() {
+  const res = http.get(`${BASE_URL}/health`);
+  healthLatency.add(res.timings.duration);
+  check(res, {
+    'health 200': (r) => r.status === 200,
+    'database ok': (r) => {
+      try {
+        return r.json('database') === 'ok';
+      } catch {
+        return false;
+      }
+    },
   });
+  sleep(1);
+}
+
+export function notesCrud(data) {
+  const auth = authHeaders(data.token);
+
+  const list = http.get(`${BASE_URL}/api/v1/notes?limit=20`, { headers: auth });
+  crudLatency.add(list.timings.duration);
+  check(list, { 'notes list 200': (r) => r.status === 200 });
+
+  if (data.noteIds.length > 0) {
+    const id = data.noteIds[Math.floor(Math.random() * data.noteIds.length)];
+    const one = http.get(`${BASE_URL}/api/v1/notes/${id}`, { headers: auth });
+    crudLatency.add(one.timings.duration);
+    check(one, { 'note get 200': (r) => r.status === 200 });
+  }
 
   sleep(1);
+}
+
+export function ragAsk(data) {
+  const res = http.post(
+    `${BASE_URL}/api/v1/rag/ask`,
+    JSON.stringify({ question: 'What is the lab access code for Building C?' }),
+    {
+      headers: authHeaders(data.token),
+      // Matches the server-side generation deadline so the client does not
+      // give up before the fallback chain has had its turn.
+      timeout: '75s',
+    }
+  );
+
+  ragLatency.add(res.timings.duration);
+
+  let degraded = true;
+  let answered = false;
+  try {
+    degraded = res.json('data.degraded') === true;
+    const answer = res.json('data.answer');
+    answered = typeof answer === 'string' && answer.length > 0;
+  } catch {
+    // Non-JSON body: leave degraded=true so the threshold fails loudly.
+  }
+
+  ragDegraded.add(degraded);
+
+  check(res, {
+    'rag 200': (r) => r.status === 200,
+    'rag answered': () => answered,
+    'rag not degraded': () => degraded === false,
+  });
 }
