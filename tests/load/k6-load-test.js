@@ -151,17 +151,37 @@ export function setup() {
   const auth = authHeaders(token);
 
   // Start from a clean slate so repeated runs do not accumulate notes.
+  //
+  // Permanent delete only removes a note that is already in the trash, so the
+  // cleanup has to move each note to the trash first. Calling /permanent
+  // directly returned 404 for every active note, which made the setup look
+  // like three failed requests on every run.
+  const purge = (id) => {
+    http.del(`${BASE_URL}/api/v1/notes/${id}`, null, {
+      headers: auth,
+      tags: { scenario: 'setup' },
+    });
+    http.del(`${BASE_URL}/api/v1/notes/${id}/permanent`, null, {
+      headers: auth,
+      tags: { scenario: 'setup' },
+    });
+  };
+
   const existing = http.get(`${BASE_URL}/api/v1/notes?limit=50`, {
     headers: auth,
     tags: { scenario: 'setup' },
   });
   if (existing.status === 200) {
-    for (const note of existing.json('data') || []) {
-      http.del(`${BASE_URL}/api/v1/notes/${note.id}/permanent`, null, {
-        headers: auth,
-        tags: { scenario: 'setup' },
-      });
-    }
+    for (const note of existing.json('data') || []) purge(note.id);
+  }
+
+  // Purge anything a previous, interrupted run left in the trash.
+  const trashed = http.get(`${BASE_URL}/api/v1/notes/trash`, {
+    headers: auth,
+    tags: { scenario: 'setup' },
+  });
+  if (trashed.status === 200) {
+    for (const note of trashed.json('data') || []) purge(note.id);
   }
 
   const notes = [
@@ -242,7 +262,7 @@ export function notesCrud(data) {
     check(one, { 'note get 200': (r) => r.status === 200 });
   }
 
-  // Two seconds, not one: at 40 VUs this keeps the list and read buckets under
+  // Two seconds, not one: at 20 VUs this keeps the list and read buckets under
   // the API rate limit (1200 per 15 minutes per path) while still generating
   // roughly 20 requests/second across the fleet.
   sleep(2);
