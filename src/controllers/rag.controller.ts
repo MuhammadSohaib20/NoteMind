@@ -100,6 +100,23 @@ function buildContext(chunks: RetrievedChunk[]): string {
 }
 
 /**
+ * Adapt keyword-search notes to the chunk shape the generation prompt uses.
+ * The keyword score is a percentage; RetrievedChunk stores a 0..1 cosine.
+ */
+function notesToChunks(notes: RetrievedNote[]): RetrievedChunk[] {
+  return notes.map((note, index) => ({
+    noteId: note.id,
+    title: note.title,
+    content: note.content,
+    chunkContent: note.content.slice(0, 6000),
+    chunkIndex: index,
+    collectionName: note.collectionName,
+    tagNames: note.tags.join(','),
+    similarity: Math.max(0, Math.min(1, note.similarity / 100)),
+  }));
+}
+
+/**
  * Fallback answer used when no generation provider is configured. It surfaces
  * the retrieved passages verbatim so the endpoint still returns something
  * useful rather than failing.
@@ -227,8 +244,21 @@ async function retrieve(
     return { mode: 'keyword', retrievedNotes, contextChunks: [] };
   }
 
-  // 1. Embed the question (asymmetric retrieval: query space).
-  const [queryVector] = await embedWithCache([{ text: question }], 'query', embeddingProvider);
+  // 1. Embed the question (asymmetric retrieval: query space). A provider
+  //    that rejects the deployment's egress region must not fail the whole
+  //    request: keyword retrieval still finds the notes, and the generation
+  //    provider still writes a real answer from them.
+  let queryVector: number[];
+  try {
+    [queryVector] = await embedWithCache([{ text: question }], 'query', embeddingProvider);
+  } catch (error) {
+    console.warn(
+      '[rag] query embedding failed, falling back to keyword retrieval:',
+      (error as Error).message
+    );
+    const retrievedNotes = await keywordSearch(db, userId, question, topK, collectionIds, noteIds);
+    return { mode: 'keyword', retrievedNotes, contextChunks: [] };
+  }
 
   // 2. Vector search. The HNSW index backs the ORDER BY, so this is an
   //    approximate nearest-neighbour lookup rather than a full scan.
@@ -336,27 +366,15 @@ export async function askNotes(
 
     const retrieval = await retrieve(db, userId, question, topK, collectionIds, noteIds);
 
-    if (retrieval.mode === 'keyword') {
-      // Keyword fallback (no embedding provider configured): one extractive
-      // answer so the endpoint still works before an API key is added.
-      const { retrievedNotes } = retrieval;
-      const answer = buildKeywordAnswer(retrievedNotes);
+    const { retrievedNotes } = retrieval;
+    const contextChunks =
+      retrieval.mode === 'keyword'
+        ? notesToChunks(retrievedNotes)
+        : retrieval.contextChunks;
 
-      return res.status(200).json({
-        success: true,
-        data: {
-          question,
-          answer,
-          retrievedNotes,
-          sources: [],
-          degraded: true,
-        },
-      });
-    }
-
-    const { contextChunks, retrievedNotes } = retrieval;
-
-    // 4. Synthesise the answer from the retrieved context.
+    // 4. Synthesise the answer from the retrieved context. Keyword retrieval
+    //    only changes how the context was found; the model still writes the
+    //    answer, so it is not a degraded response.
     let answer: string;
     let degraded = false;
 
@@ -407,6 +425,7 @@ export async function askNotes(
         answer,
         retrievedNotes,
         sources,
+        retrieval: retrieval.mode,
         degraded,
       },
     });
@@ -451,17 +470,11 @@ export async function askRagStream(req: AuthenticatedRequest, res: Response): Pr
     );
     if (clientGone) return;
 
-    if (retrieval.mode === 'keyword') {
-      const { retrievedNotes } = retrieval;
-      const answer = buildKeywordAnswer(retrievedNotes);
-      send('meta', { retrievedNotes, sources: [] });
-      send('delta', { text: answer });
-      send('done', { question, answer, retrievedNotes, sources: [], degraded: true });
-      res.end();
-      return;
-    }
-
-    const { contextChunks, retrievedNotes } = retrieval;
+    const { retrievedNotes } = retrieval;
+    const contextChunks =
+      retrieval.mode === 'keyword'
+        ? notesToChunks(retrievedNotes)
+        : retrieval.contextChunks;
     const sources = contextChunks.map((chunk, index) => ({
       index: index + 1,
       noteId: chunk.noteId,
@@ -475,7 +488,14 @@ export async function askRagStream(req: AuthenticatedRequest, res: Response): Pr
     if (contextChunks.length === 0) {
       const answer = "I couldn't find that in your notes.";
       send('delta', { text: answer });
-      send('done', { question, answer, retrievedNotes, sources, degraded: false });
+      send('done', {
+        question,
+        answer,
+        retrievedNotes,
+        sources,
+        retrieval: retrieval.mode,
+        degraded: false,
+      });
       res.end();
       return;
     }
@@ -484,7 +504,14 @@ export async function askRagStream(req: AuthenticatedRequest, res: Response): Pr
     if (!provider) {
       const answer = buildExtractiveAnswer(contextChunks);
       send('delta', { text: answer });
-      send('done', { question, answer, retrievedNotes, sources, degraded: true });
+      send('done', {
+        question,
+        answer,
+        retrievedNotes,
+        sources,
+        retrieval: retrieval.mode,
+        degraded: true,
+      });
       res.end();
       return;
     }
@@ -544,7 +571,14 @@ export async function askRagStream(req: AuthenticatedRequest, res: Response): Pr
       degraded = true;
       send('delta', { text: answer });
     }
-    send('done', { question, answer, retrievedNotes, sources, degraded });
+    send('done', {
+      question,
+      answer,
+      retrievedNotes,
+      sources,
+      retrieval: retrieval.mode,
+      degraded,
+    });
     res.end();
   } catch (error) {
     console.error('[rag] streaming endpoint failed:', (error as Error).message);
@@ -555,13 +589,4 @@ export async function askRagStream(req: AuthenticatedRequest, res: Response): Pr
   }
 }
 
-/** Build the plain-language answer used in keyword-fallback mode. */
-function buildKeywordAnswer(retrievedNotes: RetrievedNote[]): string {
-  if (retrievedNotes.length === 0) {
-    return 'No relevant notes found in your knowledge base.';
-  }
-  return (
-    `Based on your notes (${retrievedNotes.map((note) => `"${note.title}"`).join(', ')}):\n\n` +
-    retrievedNotes.map((note) => `• ${note.title}: ${snippet(note.content, 300)}`).join('\n\n')
-  );
-}
+

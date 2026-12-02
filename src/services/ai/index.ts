@@ -191,10 +191,9 @@ export function getGenerationProvider(): GenerationProvider | null {
     return generationProvider;
   }
 
-  const chain: GenerationProvider[] = [];
-
+  const geminiChain: GenerationProvider[] = [];
   if (aiConfig.geminiApiKey) {
-    chain.push(
+    geminiChain.push(
       new GeminiGenerationProvider({
         apiKey: aiConfig.geminiApiKey,
         model: aiConfig.genModel,
@@ -202,7 +201,7 @@ export function getGenerationProvider(): GenerationProvider | null {
     );
 
     if (aiConfig.genFallbackModel && aiConfig.genFallbackModel !== aiConfig.genModel) {
-      chain.push(
+      geminiChain.push(
         new GeminiGenerationProvider({
           apiKey: aiConfig.geminiApiKey,
           model: aiConfig.genFallbackModel,
@@ -211,14 +210,25 @@ export function getGenerationProvider(): GenerationProvider | null {
     }
   }
 
+  const groqChain: GenerationProvider[] = [];
   if (aiConfig.groqApiKey) {
-    chain.push(
+    groqChain.push(
       new GroqGenerationProvider({
         apiKey: aiConfig.groqApiKey,
         model: aiConfig.groqModel,
       })
     );
   }
+
+  // AI_GEN_PRIMARY decides which provider is tried first. Production sets it
+  // to groq because Gemini's free endpoint rejects the Render egress region;
+  // a local or GCP deployment can set it to gemini. The other provider stays
+  // in the chain either way, so one provider's outage is not an outage of
+  // Ask My Notes.
+  const chain =
+    aiConfig.genPrimary === 'groq'
+      ? [...groqChain, ...geminiChain]
+      : [...geminiChain, ...groqChain];
 
   generationProvider = new ResilientGenerationProvider(chain);
   return generationProvider;

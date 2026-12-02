@@ -36,7 +36,13 @@ export class GroqGenerationProvider implements GenerationProvider {
       model: this.model,
       messages,
       temperature: request.temperature ?? 0.2,
-      max_tokens: request.maxOutputTokens ?? 2048,
+      // Groq's free tier rejects a request whose max_tokens exceed its
+      // output-tokens-per-minute budget (1000 for this model) with a 429
+      // before the model runs. Clamp instead of failing the whole answer.
+      max_tokens: Math.min(
+        request.maxOutputTokens ?? aiConfig.groqMaxOutputTokens,
+        aiConfig.groqMaxOutputTokens
+      ),
     };
 
     if (request.json) {
@@ -96,7 +102,10 @@ export class GroqGenerationProvider implements GenerationProvider {
       model: this.model,
       messages,
       temperature: request.temperature ?? 0.2,
-      max_tokens: request.maxOutputTokens ?? 2048,
+      max_tokens: Math.min(
+        request.maxOutputTokens ?? aiConfig.groqMaxOutputTokens,
+        aiConfig.groqMaxOutputTokens
+      ),
       stream: true,
     };
     if (request.json) body.response_format = { type: 'json_object' };

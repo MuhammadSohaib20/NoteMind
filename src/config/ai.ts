@@ -41,6 +41,26 @@ export const aiConfig = {
   groqModel: str('AI_GROQ_MODEL', 'qwen/qwen3.8-27b'),
 
   /**
+   * Which provider answers first. Gemini is the better default when its API
+   * accepts the deployment's egress region; Groq is the default here because
+   * the free Gemini endpoint rejects some Render regions with
+   * "User location is not supported for the API use". The other provider
+   * stays in the chain as the fallback.
+   */
+  genPrimary: (str('AI_GEN_PRIMARY', 'groq').toLowerCase() === 'gemini' ? 'gemini' : 'groq') as
+    | 'gemini'
+    | 'groq',
+
+  /**
+   * Groq's free tier enforces an output-tokens-per-minute budget (1000 for
+   * qwen3.8-27b at the time of writing). Asking for the RAG default of 4096
+   * is rejected with a 429 before the model runs, so the Groq provider clamps
+   * its request to a value that fits. 900 leaves room for a complete answer
+   * and stays under the limit.
+   */
+  groqMaxOutputTokens: int('AI_GROQ_MAX_OUTPUT_TOKENS', 900),
+
+  /**
    * Requests per minute allowed against the provider. The Gemini free tier
    * sits around 10 RPM for the 3.x Flash models, so we default a little
    * under it and let it be tuned per environment.

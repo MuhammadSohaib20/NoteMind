@@ -70,6 +70,16 @@ class FakeEmbeddingProvider implements EmbeddingProvider {
   }
 }
 
+class FailingEmbeddingProvider implements EmbeddingProvider {
+  readonly name = 'failing';
+  readonly model = 'failing-embedding-model';
+  readonly dimensions = DIMENSIONS;
+
+  async embed(): Promise<number[][]> {
+    throw new Error('User location is not supported for the API use.');
+  }
+}
+
 class DelayedFakeEmbeddingProvider extends FakeEmbeddingProvider {
   async embed(inputs: EmbedInput[], task: EmbedTask): Promise<number[][]> {
     await new Promise((resolve) => setTimeout(resolve, 400));
@@ -437,5 +447,41 @@ describe('RAG Pipeline Integration Tests', () => {
     expect(Array.isArray(res.body.data.retrievedNotes)).toBe(true);
     expect(res.body.data.retrievedNotes.length).toBeGreaterThan(0);
     expect(res.body.data.retrievedNotes[0].title).toBe('Kubernetes Deployment Guide');
+  });
+
+  it('8b. should still generate a model answer when embeddings fail', async () => {
+    // The production symptom: Gemini rejects the deployment's egress region,
+    // so the query embedding throws. Keyword retrieval finds the notes and
+    // the generation provider still writes the answer.
+    setEmbeddingProvider(new FailingEmbeddingProvider());
+    setGenerationProvider(new FakeGenerationProvider());
+
+    const res = await request(app)
+      .post('/api/v1/rag/ask')
+      .set('Authorization', `Bearer ${authToken}`)
+      .send({ question: 'How do I deploy with Kubernetes replicas?', topK: 3 });
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.retrieval).toBe('keyword');
+    expect(res.body.data.degraded).toBe(false);
+    expect(res.body.data.answer).toContain('Generated answer for:');
+    expect(res.body.data.sources.length).toBeGreaterThan(0);
+  });
+
+  it('8c. should stream a generated answer when embeddings fail', async () => {
+    setEmbeddingProvider(new FailingEmbeddingProvider());
+    setGenerationProvider(new FakeStreamingGenerationProvider());
+
+    const res = await request(app)
+      .post('/api/v1/rag/ask/stream')
+      .set('Authorization', `Bearer ${authToken}`)
+      .send({ question: 'How do I deploy with Kubernetes replicas?', topK: 3 });
+
+    expect(res.status).toBe(200);
+    expect(res.text).toContain('event: done');
+    const done = JSON.parse(res.text.match(/event: done\ndata: (.*)/)![1]);
+    expect(done.retrieval).toBe('keyword');
+    expect(done.degraded).toBe(false);
+    expect(done.answer).toBe('Streaming answer.');
   });
 });
