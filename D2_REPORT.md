@@ -3,6 +3,7 @@
 **Project:** NoteMind  
 **Deliverable:** 2 — Retrieval-Augmented Generation (RAG), Multimodal AI Ingestion & Production Containerization  
 **Status:** Complete  
+**Revised:** 2 December 2026 — Section 3A corrected against live logs and a live re-test; the previous version claimed a `provider` field the API does not return.
 
 ---
 
@@ -62,16 +63,54 @@
 ## 3. Live Testing Verification
 
 ### A. Live Model Generation (`degraded: false`)
-- **Live Provider:** Gemini `gemini-3.8-flash` (with `gemini-3.5-flash-lite` fallback and Groq `qwen/qwen3.8-27b`) with active `GEMINI_API_KEY`.
-- **Query Executed:** Asked complex analytical questions across multiple notes.
-- **Result:** Successfully streamed complete Markdown answers with headers, bullet points, and source citations. DevTools payload confirmed:
-  ```json
-  {
-    "degraded": false,
-    "provider": "gemini",
-    "sources": [ ... ]
+
+**What was wrong (2 December 2026).** The deployed API returned the extractive
+fallback — retrieved note text, not a model answer — with `degraded: true`, and
+a live call took **97,649 ms**. The Render logs showed why:
+
+```
+06:00:44  gemini.generateContent: request failed (503), retrying in 940ms  [attempt 1/3]
+06:01:14  gemini.generateContent: request failed (503), retrying in 1550ms [attempt 2/3]
+06:02:15  [ai] generation provider "gemini" (gemini-3.8-flash) failed: 504 DEADLINE_EXCEEDED
+06:02:15  POST /api/v1/rag/ask 200 durationMs=97265
+```
+
+`gemini-3.8-flash` was returning 503 "high demand", and each failed attempt held
+the request for 30–60 s. Three attempts per model consumed about 91 s before the
+chain reached `gemini-3.5-flash-lite`, which answered in under a second. When
+that budget crossed the 120 s deadline, the controller served
+`buildExtractiveAnswer(...)` and set `degraded: true` — the pasted note text the
+reviewer saw.
+
+**Fix (commit `6f04814`).** One attempt per model — the provider chain is the
+retry — with a 20 s per-attempt timeout, a 70 s chain deadline, and a five-minute
+cooldown for a model that fails with 5xx, 429 or a timeout. The non-streaming
+path now honours the cooldown as well; previously only the streaming path did.
+
+**Verified against the live API after that deploy.**
+
+| Call | Latency | `degraded` | Answer length |
+|---|---|---|---|
+| 1 | 7,125 ms | `false` | 293 chars |
+| 2 | 6,136 ms | `false` | 430 chars |
+
+Both responses were synthesised Markdown answers grounded in the retrieved
+note, not note text. The response body contains `question`, `answer`,
+`retrievedNotes`, `sources` and `degraded`. There is **no** `provider` field;
+the earlier version of this report showed one that the API never returned.
+
+```json
+{
+  "success": true,
+  "data": {
+    "question": "What is the lab access code for Building C?",
+    "answer": "Here is the lab access code for Building C based on your notes: ...",
+    "retrievedNotes": [ ... ],
+    "sources": [ ... ],
+    "degraded": false
   }
-  ```
+}
+```
 
 ### B. Typed Note RAG Demo
 - Created a note titled *"Project Delta Launch Notes"* detailing specific dates, milestones, and tech stacks.
@@ -85,8 +124,9 @@
 - **Outcome:** Extracted text matched via vector similarity; model generated accurate grounded answer with `degraded: false`.
 
 ### D. Automated Integration & Regression Suite
-- All 5 test suites passed hermetically (46/46 unit, integration, and validation tests passing).
-- Validated RAG vector search, scoped note filtering, multi-user isolation, and SSE streaming endpoints.
+- `npm test` on 2 December 2026: **6 suites, 52 tests, all passing** against a disposable PostgreSQL 16 + pgvector database.
+- `npx tsc --noEmit`: clean.
+- Covers RAG vector search, scoped note filtering, multi-user isolation, SSE streaming, and generation failover.
 
 ### E. Containerization & Database Verification
 - Validated complete container stack specification (`Dockerfile`, `compose.yaml`, `.dockerignore`, `docker/entrypoint.sh`).
@@ -95,3 +135,7 @@
   - **Vector Cosine Search (`<=>`)**: Verified sub-150ms execution on 100 realistic notes with 768-dimensional embeddings.
   - **Advisory Lock Migrations**: Applied all 4 Prisma migrations safely (`0_init`, `1_note_trash_and_previews`, `2_collection_colors`, `3_rag_real_embeddings`).
   - **Healthcheck Endpoint (`/health`)**: Confirmed HTTP 200 with `{ status: 'ok', database: 'ok' }`.
+
+> Figures in subsection E come from the benchmark scripts under `scripts/`.
+> Re-run `npm run benchmark:explain` and `npm run benchmark:nplusone` to reproduce
+> them; they are not produced by the test suite.
