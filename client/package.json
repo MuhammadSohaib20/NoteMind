@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build",
+    "typecheck:worker": "tsc -p worker/tsconfig.json",
+    "build": "tsc -p worker/tsconfig.json && tsc && vite build",
     "preview": "vite preview"
   },
   "dependencies": {

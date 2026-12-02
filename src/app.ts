@@ -12,6 +12,8 @@ import { errorHandler } from './middleware/errorHandler';
 import { structuredLogger } from './middleware/logger';
 import { authRateLimiter, apiRateLimiter } from './middleware/rateLimiter';
 import { checkDatabaseHealth } from './db';
+import { metricsMiddleware, metricsSnapshot } from './metrics';
+import { commitId, instanceId, replicaId } from './runtime';
 
 export function createApp(): Express {
   const app = express();
@@ -19,10 +21,27 @@ export function createApp(): Express {
   // Trust Cloudflare and reverse proxy headers (CF-Connecting-IP, X-Forwarded-For)
   app.set('trust proxy', 1);
 
-  // Middleware
-  app.use(cors());
+  // Middleware. The replica header is set before anything can answer, so every
+  // response — errors and SSE included — identifies the process that served it.
+  // The /ops dashboard and the load test use it to prove traffic reaches both
+  // replicas instead of assuming it does.
+  app.use((_req, res, next) => {
+    res.setHeader('X-NoteMind-Replica', replicaId());
+    next();
+  });
+  app.use(
+    cors({
+      exposedHeaders: [
+        'X-NoteMind-Replica',
+        'X-RateLimit-Limit',
+        'X-RateLimit-Remaining',
+        'X-RateLimit-Reset',
+      ],
+    }),
+  );
   app.use(express.json());
   app.use(structuredLogger);
+  app.use(metricsMiddleware);
 
   // Health check. `startedAt` is the boot timestamp: the client polls it and
   // reloads when it changes, so a page can never keep running code that
@@ -34,6 +53,9 @@ export function createApp(): Express {
       service: 'NoteMind API',
       timestamp: new Date().toISOString(),
       startedAt: SERVER_STARTED_AT,
+      replica: replicaId(),
+      commit: commitId(),
+      instance: instanceId(),
     };
 
     try {
@@ -44,6 +66,12 @@ export function createApp(): Express {
     } catch {
       return res.status(503).json({ ...base, status: 'error', database: 'unreachable' });
     }
+  });
+
+  // Read-only traffic snapshot for the Worker's /ops dashboard. It contains
+  // counts and latencies only — no note text, no user identifiers.
+  app.get('/api/v1/ops/metrics', (_req: Request, res: Response) => {
+    return res.status(200).json({ success: true, data: metricsSnapshot() });
   });
 
   // API Routes (v1) with rate limiting

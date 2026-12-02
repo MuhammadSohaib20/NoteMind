@@ -12,19 +12,23 @@
   // `Cache-Control: public, max-age=31536000, immutable` on hashed bundles.
   // Without it Cloudflare serves those files from the asset layer directly and
   // the Worker (and its header) is never reached.
+  //
+  // /ops and /ops.json are Worker routes too; they must not fall through to
+  // the SPA, or the dashboard would be replaced by index.html.
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/health", "/assets/*"]
+    "run_worker_first": ["/api/*", "/health", "/assets/*", "/ops", "/ops.json"]
   },
 
-  // The Express API is the Render service defined in ../render.yaml. The URL
-  // carries a suffix because the plain `notemind-api` hostname was taken.
-  // A plain var is enough: it is not a secret, and every GitHub deploy carries
-  // it, so a fresh checkout cannot forget to configure the proxy.
+  // Both Render replicas. The Worker round-robins across them and fails over
+  // on GET/HEAD; the comma-separated form is parsed by client/worker/index.ts.
+  // These URLs are public, so a plain var is enough. The second replica is
+  // suspended outside the load-test window to stay inside Render's 750 free
+  // instance-hours; the Worker simply skips an origin that is not answering.
   "vars": {
-    "API_ORIGIN": "https://notemind-api-7wc5.onrender.com"
+    "API_ORIGINS": "https://notemind-api-7wc5.onrender.com,https://notemind-api-b.onrender.com"
   },
 
   // Render's free tier spins the API down after 15 minutes without inbound

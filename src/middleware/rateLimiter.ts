@@ -78,6 +78,11 @@ export const authRateLimiter = createRateLimiter({
 
 export const apiRateLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 200,                 // 200 requests per 15 mins
+  // 1200 requests per 15 minutes (~80/min) per IP and route. The previous
+  // value of 200 was low enough that a normal editing session could exhaust
+  // it, and the k6 CRUD scenario (20 VUs, one list and one read every two
+  // seconds) would have measured the limiter instead of the API.
+  // Authentication keeps its much stricter 10-per-15-minutes bucket.
+  max: 1200,
   message: 'API rate limit exceeded. Please slow down your requests.',
 });

@@ -33,6 +33,19 @@ describe('Express REST API Integration Tests', () => {
     const res = await request(app).get('/health');
     expect(res.status).toBe(200);
     expect(res.body.status).toBe('ok');
+    expect(typeof res.body.replica).toBe('string');
+    expect(res.body.replica.length).toBeGreaterThan(0);
+    expect(typeof res.body.commit).toBe('string');
+    expect(res.headers['x-notemind-replica']).toBe(res.body.replica);
+  });
+
+  it('1b. GET /api/v1/ops/metrics should expose request counters', async () => {
+    const res = await request(app).get('/api/v1/ops/metrics');
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(res.body.data.totalRequests).toBeGreaterThan(0);
+    expect(res.body.data.routes.health.count).toBeGreaterThan(0);
+    expect(typeof res.body.data.routes.health.p95).toBe('number');
   });
 
   it('2. POST /api/v1/auth/signup should register a new user', async () => {

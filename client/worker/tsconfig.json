@@ -1,0 +1,16 @@
+{
+  // The Worker is bundled by Wrangler, which does not type-check it. This
+  // project makes `npm run build` type-check it explicitly so a broken Worker
+  // cannot reach Cloudflare just because esbuild can strip the types.
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2022", "DOM"],
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "types": []
+  },
+  "include": ["./**/*.ts"]
+}

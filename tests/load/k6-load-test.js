@@ -21,17 +21,31 @@
 
 import http from 'k6/http';
 import { check, fail, sleep } from 'k6';
-import { Trend, Rate } from 'k6/metrics';
+import { Counter, Trend, Rate } from 'k6/metrics';
 
 const healthLatency = new Trend('health_ms', true);
 const crudLatency = new Trend('crud_ms', true);
 const ragLatency = new Trend('rag_answer_ms', true);
 const ragDegraded = new Rate('rag_degraded');
+// One sample per response, tagged with the replica that served it. The
+// summary then shows the real split instead of an assumed one.
+const replicaHits = new Counter('replica_hits');
 
 const BASE_URL =
   __ENV.TARGET_URL || 'https://notemind.sohaibzaheer1987.workers.dev';
 const TEST_EMAIL = __ENV.LOAD_TEST_EMAIL || 'loadtest@notemind.internal';
 const TEST_PASSWORD = __ENV.LOAD_TEST_PASSWORD || 'LoadTest123!Secure';
+
+// The baseline run expects both replicas to answer. The failover run sets
+// EXPECT_REPLICAS=1 because one replica is deliberately suspended mid-test.
+const EXPECT_REPLICAS = Number(__ENV.EXPECT_REPLICAS || 2);
+const replicaThresholds =
+  EXPECT_REPLICAS >= 2
+    ? {
+        'replica_hits{replica:api-a}': ['count>0'],
+        'replica_hits{replica:api-b}': ['count>0'],
+      }
+    : {};
 
 export const options = {
   scenarios: {
@@ -81,6 +95,8 @@ export const options = {
     // A degraded answer means the user got pasted note text, not a model
     // answer. That is a product failure, not a slow success.
     rag_degraded: ['rate<0.05'],
+    // Both replicas must actually serve traffic in the baseline run.
+    ...replicaThresholds,
   },
 };
 
@@ -88,6 +104,21 @@ const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
 function authHeaders(token) {
   return { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` };
+}
+
+/** Read a header without depending on k6's header-name casing. */
+function headerValue(headers, name) {
+  const wanted = name.toLowerCase();
+  const key = Object.keys(headers || {}).find(
+    (candidate) => candidate.toLowerCase() === wanted
+  );
+  return key ? headers[key] : '';
+}
+
+/** Attribute each response to the replica named in X-NoteMind-Replica. */
+function recordReplica(res) {
+  const replica = headerValue(res.headers, 'X-NoteMind-Replica') || 'unknown';
+  replicaHits.add(1, { replica });
 }
 
 /** One account for the whole run, cleaned and reseeded each time. */
@@ -177,6 +208,7 @@ export function setup() {
 export function healthCheck() {
   const res = http.get(`${BASE_URL}/health`);
   healthLatency.add(res.timings.duration);
+  recordReplica(res);
   check(res, {
     'health 200': (r) => r.status === 200,
     'database ok': (r) => {
@@ -195,16 +227,21 @@ export function notesCrud(data) {
 
   const list = http.get(`${BASE_URL}/api/v1/notes?limit=20`, { headers: auth });
   crudLatency.add(list.timings.duration);
+  recordReplica(list);
   check(list, { 'notes list 200': (r) => r.status === 200 });
 
   if (data.noteIds.length > 0) {
     const id = data.noteIds[Math.floor(Math.random() * data.noteIds.length)];
     const one = http.get(`${BASE_URL}/api/v1/notes/${id}`, { headers: auth });
     crudLatency.add(one.timings.duration);
+    recordReplica(one);
     check(one, { 'note get 200': (r) => r.status === 200 });
   }
 
-  sleep(1);
+  // Two seconds, not one: at 40 VUs this keeps the list and read buckets under
+  // the API rate limit (1200 per 15 minutes per path) while still generating
+  // roughly 20 requests/second across the fleet.
+  sleep(2);
 }
 
 export function ragAsk(data) {
@@ -220,6 +257,7 @@ export function ragAsk(data) {
   );
 
   ragLatency.add(res.timings.duration);
+  recordReplica(res);
 
   let degraded = true;
   let answered = false;
