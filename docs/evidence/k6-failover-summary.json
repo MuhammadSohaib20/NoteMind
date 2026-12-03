@@ -1,0 +1,158 @@
+{
+    "metrics": {
+        "http_req_sending": {
+            "avg": 0.09026495444685471,
+            "min": 0.011607,
+            "med": 0.091784,
+            "max": 0.212291,
+            "p(90)": 0.107858,
+            "p(95)": 0.112525
+        },
+        "http_req_receiving": {
+            "p(95)": 0.269486,
+            "avg": 0.10808062906724507,
+            "min": 0.033309,
+            "med": 0.070153,
+            "max": 1.159339,
+            "p(90)": 0.209097
+        },
+        "http_req_duration": {
+            "min": 241.562765,
+            "med": 271.388181,
+            "max": 1002.611659,
+            "p(90)": 375.540065,
+            "p(95)": 532.068106,
+            "avg": 306.9371288806943
+        },
+        "http_req_blocked": {
+            "med": 0.00025,
+            "max": 433.546812,
+            "p(90)": 0.0004,
+            "p(95)": 0.000471,
+            "avg": 2.052875563991325,
+            "min": 0.000161
+        },
+        "replica_hits": {
+            "count": 461,
+            "rate": 3.805591615871386
+        },
+        "vus": {
+            "value": 1,
+            "min": 1,
+            "max": 5
+        },
+        "data_received": {
+            "count": 346077,
+            "rate": 2856.8931228761858
+        },
+        "http_req_duration{expected_response:true}": {
+            "p(90)": 375.540065,
+            "p(95)": 532.068106,
+            "avg": 306.9371288806943,
+            "min": 241.562765,
+            "med": 271.388181,
+            "max": 1002.611659
+        },
+        "http_req_waiting": {
+            "avg": 306.7387832971803,
+            "min": 241.178322,
+            "med": 271.226705,
+            "max": 1002.480557,
+            "p(90)": 375.342337,
+            "p(95)": 531.917535
+        },
+        "vus_max": {
+            "min": 5,
+            "max": 5,
+            "value": 5
+        },
+        "http_reqs": {
+            "count": 461,
+            "rate": 3.805591615871386
+        },
+        "iteration_duration": {
+            "avg": 1309.8029748937095,
+            "min": 1242.337342,
+            "med": 1272.207352,
+            "max": 2002.988816,
+            "p(90)": 1376.588165,
+            "p(95)": 1584.965232
+        },
+        "http_req_tls_handshaking": {
+            "min": 0,
+            "med": 0,
+            "max": 275.78934,
+            "p(90)": 0,
+            "p(95)": 0,
+            "avg": 1.5660178872017354
+        },
+        "http_req_failed{scenario:failover}": {
+            "passes": 0,
+            "fails": 461,
+            "thresholds": {
+                "rate<0.01": false
+            },
+            "value": 0
+        },
+        "http_req_failed": {
+            "passes": 0,
+            "fails": 461,
+            "value": 0
+        },
+        "data_sent": {
+            "count": 26236,
+            "rate": 216.58026384815983
+        },
+        "http_req_connecting": {
+            "max": 156.904389,
+            "p(90)": 0,
+            "p(95)": 0,
+            "avg": 0.47745027765726683,
+            "min": 0,
+            "med": 0
+        },
+        "iterations": {
+            "count": 461,
+            "rate": 3.805591615871386
+        },
+        "checks": {
+            "passes": 922,
+            "fails": 0,
+            "value": 1
+        },
+        "http_req_duration{scenario:failover}": {
+            "p(95)": 532.068106,
+            "avg": 306.9371288806943,
+            "min": 241.562765,
+            "med": 271.388181,
+            "max": 1002.611659,
+            "p(90)": 375.540065,
+            "thresholds": {
+                "p(95)<2000": false,
+                "p(99)<5000": false
+            }
+        }
+    },
+    "root_group": {
+        "name": "",
+        "path": "",
+        "id": "d41d8cd98f00b204e9800998ecf8427e",
+        "groups": {},
+        "checks": {
+            "health 200": {
+                "id": "8e4f90a842a57472549a6b2cf699032d",
+                "passes": 461,
+                "fails": 0,
+                "name": "health 200",
+                "path": "::health 200"
+            },
+            "database ok": {
+                "id": "2f86ed71b34c1f2fe3fa60f2f629ebcd",
+                "passes": 461,
+                "fails": 0,
+                "name": "database ok",
+                "path": "::database ok"
+            }
+        }
+    }
+}

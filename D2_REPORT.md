@@ -11,8 +11,11 @@
 
 1. **Provider Chain with Instant Failover**
    - **Primary Embeddings:** Google Gemini (`gemini-embedding-2`, 768 dimensions) with asymmetric task prompts (`task: question answering | query: ...`).
-   - **Primary Generation:** Google Gemini (`gemini-3.8-flash`), backed up by Gemini fallback (`gemini-3.5-flash-lite`), and secondary provider Groq (`qwen/qwen3.8-27b`).
-   - **Decision:** Rather than relying on a single vendor or failing hard on quota limits, NoteMind implements an automatic fallback cascade with request-level deadlines. If the primary model encounters rate limits (HTTP 429) or transient 503 high-demand errors, the engine hops to the fast fallback model or Groq without interrupting the user.
+   - **Primary Generation:** Groq (`qwen/qwen3.8-27b`) in the deployed environment, with Google Gemini (`gemini-3.8-flash` and `gemini-3.5-flash-lite`) as the fallback chain.
+   - **Why Groq is first:** Gemini rejects Render's Singapore egress with `FAILED_PRECONDITION: User location is not supported for the API use`, so a Gemini-first chain could never answer from the live deployment. Groq answers from the same region. The order is configuration (`AI_GEN_PRIMARY`), not a code fork.
+   - **Groq output cap:** `AI_GROQ_MAX_OUTPUT_TOKENS=900`. Groq's free tier rejected the RAG default of 4096 output tokens with HTTP 429; the cap is a provider limit, not a limit on the answer's usefulness.
+   - **Keyword retrieval fallback:** if the query embedding fails, retrieval falls back to the keyword scorer over the user's notes (tag, title and content matches) and generation still runs over those notes. The response carries `retrieval: "keyword"` and `degraded: false`, so the user still gets a model answer rather than pasted note text.
+   - **Decision:** Rather than relying on a single vendor or failing hard on quota limits, NoteMind implements an automatic fallback cascade with request-level deadlines. If the primary model encounters rate limits (HTTP 429) or transient 503 high-demand errors, the engine hops to the fast fallback model or Gemini without interrupting the user.
 
 2. **Real-time Answer Streaming via Server-Sent Events (SSE)**
    - **Decision:** Implemented `POST /api/v1/rag/ask/stream` using SSE (`text/event-stream`).
@@ -112,6 +115,34 @@ the earlier version of this report showed one that the API never returned.
 }
 ```
 
+**Second correction (commit `52dfbd3`): the deployment region.** The chain fix
+above stopped one model from consuming the whole deadline, but it did not make
+Gemini answer from Render. Gemini's generation API rejects the Singapore egress
+with `FAILED_PRECONDITION: User location is not supported for the API use`, so a
+Gemini-first chain could not produce a real answer in the deployed environment.
+Groq (`qwen/qwen3.8-27b`) is now the first generation provider
+(`AI_GEN_PRIMARY=groq`); Gemini remains the fallback for regions where it is
+reachable. Groq's free tier also rejected the RAG default of 4096 output tokens
+with HTTP 429, so the Groq request is capped at 900 tokens
+(`AI_GROQ_MAX_OUTPUT_TOKENS=900`).
+
+Query embeddings hit the same region restriction. Retrieval now falls back to
+the keyword scorer when the embedding call fails; generation still runs over the
+keyword-selected notes, so the user receives a real model answer rather than
+pasted note text. The response reports which path ran in `retrieval`.
+
+**Verified against both live replicas after `52dfbd3`:**
+
+| Replica | Latency | `degraded` | `retrieval` | Answer |
+|---|---|---|---|---|
+| api-a | 1,743 ms | `false` | `keyword` | "the lab access code for Building C is **ZX-4471**" |
+| api-b | 1,434 ms | `false` | `keyword` | same |
+
+The answer is a synthesised Markdown response with a "Key Points" and "Sources"
+section, not the note body. (The live response uses emoji headings; they are
+omitted here because the Windows terminal used to capture the JSON mangles
+them.)
+
 ### B. Typed Note RAG Demo
 - Created a note titled *"Project Delta Launch Notes"* detailing specific dates, milestones, and tech stacks.
 - Asked: *"What are the launch milestones for Project Delta?"*
@@ -124,9 +155,9 @@ the earlier version of this report showed one that the API never returned.
 - **Outcome:** Extracted text matched via vector similarity; model generated accurate grounded answer with `degraded: false`.
 
 ### D. Automated Integration & Regression Suite
-- `npm test` on 2 December 2026: **6 suites, 52 tests, all passing** against a disposable PostgreSQL 16 + pgvector database.
+- `npm test` on 2 December 2026: **7 suites, 59 tests, all passing** against a disposable PostgreSQL 16 + pgvector database.
 - `npx tsc --noEmit`: clean.
-- Covers RAG vector search, scoped note filtering, multi-user isolation, SSE streaming, and generation failover.
+- Covers RAG vector search, scoped note filtering, multi-user isolation, SSE streaming, generation failover, the replica identity/metrics endpoints, and the note pagination order.
 
 ### E. Containerization & Database Verification
 - Validated complete container stack specification (`Dockerfile`, `compose.yaml`, `.dockerignore`, `docker/entrypoint.sh`).
