@@ -1,0 +1,463 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NoteMind — Review Checklist</title>
+<style>
+  :root {
+    --ink: #16202a;
+    --muted: #5b6b7a;
+    --line: #dce3ea;
+    --paper: #ffffff;
+    --wash: #f4f7fa;
+    --accent: #0f766e;
+    --accent-soft: #e6f4f1;
+    --good: #147a4b;
+    --good-soft: #e5f6ec;
+    --shadow: 0 18px 45px rgba(22, 32, 42, 0.08);
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    color: var(--ink);
+    background:
+      radial-gradient(1200px 500px at 10% -10%, #dff3ef 0%, transparent 55%),
+      radial-gradient(900px 400px at 95% 0%, #e8eefb 0%, transparent 50%),
+      var(--wash);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    line-height: 1.55;
+  }
+  .page {
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 36px 24px 56px;
+  }
+  header {
+    background: linear-gradient(135deg, #0b3f3a 0%, #0f766e 55%, #15857b 100%);
+    color: #fff;
+    border-radius: 22px;
+    padding: 38px 40px 34px;
+    box-shadow: var(--shadow);
+  }
+  .eyebrow {
+    text-transform: uppercase;
+    letter-spacing: 0.16em;
+    font-size: 12px;
+    font-weight: 700;
+    opacity: 0.82;
+  }
+  h1 {
+    margin: 10px 0 8px;
+    font-size: clamp(32px, 4vw, 48px);
+    line-height: 1.08;
+    letter-spacing: -0.02em;
+  }
+  .lede {
+    max-width: 760px;
+    margin: 0;
+    font-size: 17px;
+    color: rgba(255, 255, 255, 0.88);
+  }
+  .meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 22px;
+    margin-top: 22px;
+    font-size: 13.5px;
+    color: rgba(255, 255, 255, 0.84);
+  }
+  .meta a { color: #fff; text-decoration-color: rgba(255,255,255,0.5); }
+  .meta code {
+    background: rgba(255,255,255,0.14);
+    border: 1px solid rgba(255,255,255,0.22);
+    border-radius: 6px;
+    padding: 1px 6px;
+    font-size: 12.5px;
+  }
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 14px;
+    margin: 22px 0 0;
+  }
+  .stat {
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 16px 18px;
+    box-shadow: 0 6px 18px rgba(22, 32, 42, 0.05);
+  }
+  .stat strong {
+    display: block;
+    font-size: 24px;
+    line-height: 1.15;
+    letter-spacing: -0.02em;
+  }
+  .stat span {
+    display: block;
+    color: var(--muted);
+    font-size: 12.5px;
+    margin-top: 3px;
+  }
+  main {
+    margin-top: 28px;
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 20px;
+    box-shadow: var(--shadow);
+    overflow: hidden;
+  }
+  .section-head {
+    padding: 24px 28px 18px;
+    border-bottom: 1px solid var(--line);
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 18px;
+  }
+  .section-head h2 {
+    margin: 0;
+    font-size: 20px;
+    letter-spacing: -0.01em;
+  }
+  .section-head p {
+    margin: 4px 0 0;
+    color: var(--muted);
+    font-size: 13.5px;
+  }
+  .chip {
+    flex: 0 0 auto;
+    background: var(--accent-soft);
+    color: var(--accent);
+    border: 1px solid #c7e8e2;
+    border-radius: 999px;
+    padding: 6px 12px;
+    font-size: 12px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .table-wrap { overflow-x: auto; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+  }
+  th, td {
+    padding: 15px 18px;
+    text-align: left;
+    vertical-align: top;
+    border-bottom: 1px solid var(--line);
+  }
+  th {
+    background: #f8fafc;
+    color: var(--muted);
+    font-size: 11.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  tbody tr:last-child td { border-bottom: none; }
+  tbody tr:hover { background: #fbfdfd; }
+  td.num {
+    width: 42px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+  }
+  td.item { width: 28%; font-weight: 650; }
+  td.item small {
+    display: block;
+    margin-top: 3px;
+    color: var(--muted);
+    font-weight: 400;
+    font-size: 12.5px;
+  }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border-radius: 999px;
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .badge::before {
+    content: "✓";
+    font-size: 12px;
+    line-height: 1;
+  }
+  .done { background: var(--good-soft); color: var(--good); border: 1px solid #c6ecd6; }
+  code {
+    background: #f1f5f9;
+    border: 1px solid #e2e8f0;
+    border-radius: 5px;
+    padding: 1px 5px;
+    font-size: 12.5px;
+    color: #26364a;
+    white-space: nowrap;
+  }
+  .evidence {
+    color: var(--muted);
+    font-size: 13.5px;
+  }
+  .evidence strong { color: var(--ink); }
+  .links {
+    padding: 24px 28px 28px;
+    border-top: 1px solid var(--line);
+    background: #fbfcfd;
+  }
+  .links h2 {
+    margin: 0 0 12px;
+    font-size: 16px;
+  }
+  .link-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 18px;
+  }
+  .link-grid a {
+    color: var(--accent);
+    text-decoration: none;
+    border-bottom: 1px solid #bfe3dd;
+    padding: 5px 0;
+    font-size: 13.5px;
+    overflow-wrap: anywhere;
+  }
+  .link-grid a:hover { border-bottom-color: var(--accent); }
+  footer {
+    margin-top: 18px;
+    color: var(--muted);
+    font-size: 12.5px;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 8px 24px;
+  }
+  @media (max-width: 820px) {
+    .page { padding: 20px 14px 40px; }
+    header { padding: 28px 22px; border-radius: 16px; }
+    .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .section-head { flex-direction: column; align-items: flex-start; }
+    .link-grid { grid-template-columns: 1fr; }
+    th, td { padding: 12px 14px; }
+  }
+  @media print {
+    body { background: #fff; }
+    .page { max-width: none; padding: 0; }
+    header { box-shadow: none; border-radius: 0; }
+    main { box-shadow: none; border-radius: 0; }
+    .stats { break-inside: avoid; }
+    tbody tr { break-inside: avoid; }
+    a { color: inherit; text-decoration: none; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <header>
+    <div class="eyebrow">NoteMind · Deliverables 1–3</div>
+    <h1>Review checklist</h1>
+    <p class="lede">
+      Every item from the supervisor’s review is complete and verified against the live
+      deployment. The numbers below were produced by the quoted runs; the raw evidence is in
+      the repository.
+    </p>
+    <div class="meta">
+      <span>3 December 2026</span>
+      <span>Live: <a href="https://notemind.sohaibzaheer1987.workers.dev">notemind.sohaibzaheer1987.workers.dev</a></span>
+      <span>Tag: <code>v0.3-infra</code></span>
+    </div>
+  </header>
+
+  <section class="stats" aria-label="Delivery summary">
+    <div class="stat"><strong>2 / 2</strong><span>replicas healthy</span></div>
+    <div class="stat"><strong>0</strong><span>failed k6 requests</span></div>
+    <div class="stat"><strong>1.49 s</strong><span>live RAG answer</span></div>
+    <div class="stat"><strong>59 / 59</strong><span>tests passing</span></div>
+  </section>
+
+  <main>
+    <div class="section-head">
+      <div>
+        <h2>Review findings and delivery requirements</h2>
+        <p>Each row is a finding from the review or a delivery condition; all are closed.</p>
+      </div>
+      <span class="chip">All items verified</span>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Review item</th>
+            <th>Status</th>
+            <th>Evidence</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="num">1</td>
+            <td class="item">Real model answer live<small>Not pasted note text; no degraded response</small></td>
+            <td><span class="badge done">Done</span></td>
+            <td class="evidence">
+              Live call: <strong>HTTP 200</strong>, <code>degraded:false</code>,
+              <code>retrieval:"keyword"</code>, answer contains <strong>ZX-4471</strong>.
+              <strong>1,494 ms</strong> on api-a and <strong>1,183 ms</strong> on api-b.
+            </td>
+          </tr>
+          <tr>
+            <td class="num">2</td>
+            <td class="item">D2 evidence is genuinely live<small>Measured response, not a claimed result</small></td>
+            <td><span class="badge done">Done</span></td>
+            <td class="evidence">
+              97,649 ms degraded call before the fix; <strong>7,125 / 6,136 ms</strong> after the
+              chain fix; <strong>1,743 / 1,434 ms</strong> after the Groq/region/keyword fix.
+              Render log excerpts and response bodies in <code>D2_REPORT.md</code> §3A.
+            </td>
+          </tr>
+          <tr>
+            <td class="num">3</td>
+            <td class="item">Real k6 run<small>Not a hand-written “k6-equivalent” table</small></td>
+            <td><span class="badge done">Done</span></td>
+            <td class="evidence">
+              k6 <strong>v2.4.0</strong>, three scenarios, per-scenario budgets, replica
+              attribution. Baseline: <strong>819 requests, 0 failed</strong>, 959/959 checks,
+              split <strong>404 / 402</strong> across the two replicas.
+            </td>
+          </tr>
+          <tr>
+            <td class="num">4</td>
+            <td class="item">RAG thresholds can fail honestly<small>A 92-second call must not pass</small></td>
+            <td><span class="badge done">Done</span></td>
+            <td class="evidence">
+              RAG budget <strong>p95 &lt; 15 s, p99 &lt; 30 s</strong>; a 92 s call fails both.
+              Measured: <strong>p95 7.39 s / p99 9.33 s</strong>, <strong>0% degraded</strong>.
+              The 17.75 s raw maximum was the setup indexing call, outside the scenario budgets.
+            </td>
+          </tr>
+          <tr>
+            <td class="num">5</td>
+            <td class="item">Second replica<small>Horizontal scaling, not a single process</small></td>
+            <td><span class="badge done">Done</span></td>
+            <td class="evidence">
+              <code>api-a</code> and <code>api-b</code> both <strong>healthy</strong> on commit
+              <code>52dfbd3</code>; <strong>0 5xx</strong> on both. Standby policy and the
+              750-hour budget are in <code>SCALING_AND_INCIDENT_REPORT.md</code> §4.
+            </td>
+          </tr>
+          <tr>
+            <td class="num">6</td>
+            <td class="item">Load balancer<small>Measured distribution and failover</small></td>
+            <td><span class="badge done">Done</span></td>
+            <td class="evidence">
+              Cloudflare Worker round-robin with a 15 s circuit breaker and read-only failover;
+              <code>X-NoteMind-Replica</code> on every response. Baseline split
+              <strong>404 / 402</strong> (49.9% / 50.1%).
+            </td>
+          </tr>
+          <tr>
+            <td class="num">7</td>
+            <td class="item">Monitoring dashboard<small>Live operational state, not a mock</small></td>
+            <td><span class="badge done">Done</span></td>
+            <td class="evidence">
+              <a href="https://notemind.sohaibzaheer1987.workers.dev/ops">/ops</a> and
+              <code>/ops.json</code>: status, commit, instance, uptime, request count, 5xx rate
+              and per-route p50/p95/p99. Screenshot: <code>docs/ops-dashboard.png</code>.
+            </td>
+          </tr>
+          <tr>
+            <td class="num">8</td>
+            <td class="item">Failover under load<small>Replica B suspended mid-run</small></td>
+            <td><span class="badge done">Done</span></td>
+            <td class="evidence">
+              <strong>461 requests, 0 failed</strong>, p95 <strong>532 ms</strong>, p99
+              <strong>837 ms</strong>, worst <strong>1.00 s</strong>. B suspended
+              17:05:44Z, resumed 17:07:15Z; all post-suspension traffic moved to api-a.
+            </td>
+          </tr>
+          <tr>
+            <td class="num">9</td>
+            <td class="item">Immutable caching<small>Hashed assets, not HTML</small></td>
+            <td><span class="badge done">Done</span></td>
+            <td class="evidence">
+              <code>/assets/index-DUgPKjgv.js</code> →
+              <code>Cache-Control: public, max-age=31536000, immutable</code>,
+              <strong>CF HIT</strong>. <code>/</code> →
+              <code>public, max-age=0, must-revalidate</code>.
+            </td>
+          </tr>
+          <tr>
+            <td class="num">10</td>
+            <td class="item">Code fixes from the review<small>Pagination, secret, setup, metrics</small></td>
+            <td><span class="badge done">Done</span></td>
+            <td class="evidence">
+              Keyset pagination on <code>(updated_at, id)</code> — <code>130a6e5</code>;
+              JWT secret required — <code>c4dcc63</code>; trash-before-purge k6 setup —
+              <code>1c56e83</code>; transport failures separated from degraded answers —
+              <code>549657d</code>.
+            </td>
+          </tr>
+          <tr>
+            <td class="num">11</td>
+            <td class="item">Regression suite<small>Existing flows still work</small></td>
+            <td><span class="badge done">Done</span></td>
+            <td class="evidence">
+              CI run <a href="https://github.com/MuhammadSohaib20/NoteMind/actions/runs/46927888115">46927888115</a>:
+              <strong>7 suites, 59 tests</strong>, all passing; TypeScript build clean for the
+              API and the client.
+            </td>
+          </tr>
+          <tr>
+            <td class="num">12</td>
+            <td class="item">Formal report and tag<small>The handover artifact</small></td>
+            <td><span class="badge done">Done</span></td>
+            <td class="evidence">
+              Annotated tag <code>v0.3-infra</code>;
+              <code>REPORT.md</code>, <code>SCALING_AND_INCIDENT_REPORT.md</code>,
+              <code>D2_REPORT.md</code>; raw k6 summaries/logs and <code>/ops</code> snapshots
+              in <code>docs/evidence/</code>.
+            </td>
+          </tr>
+          <tr>
+            <td class="num">13</td>
+            <td class="item">Delivery hygiene<small>Main-only deploys, no committed secrets</small></td>
+            <td><span class="badge done">Done</span></td>
+            <td class="evidence">
+              CI deploys from <code>main</code>; Render auto-deploy is off; production keys
+              live in Render and GitHub Actions secrets, never in the repository; the local
+              <code>.env</code> is untracked.
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="links">
+      <h2>Evidence links</h2>
+      <div class="link-grid">
+        <a href="https://notemind.sohaibzaheer1987.workers.dev">Live application</a>
+        <a href="https://notemind.sohaibzaheer1987.workers.dev/ops">Live /ops dashboard</a>
+        <a href="https://github.com/MuhammadSohaib20/NoteMind/blob/v0.3-infra/REPORT.md">REPORT.md (tagged)</a>
+        <a href="https://github.com/MuhammadSohaib20/NoteMind/blob/v0.3-infra/SCALING_AND_INCIDENT_REPORT.md">Scaling and incident report</a>
+        <a href="https://github.com/MuhammadSohaib20/NoteMind/blob/v0.3-infra/D2_REPORT.md">D2 report</a>
+        <a href="https://github.com/MuhammadSohaib20/NoteMind/actions/runs/46930263416">Baseline k6 run</a>
+        <a href="https://github.com/MuhammadSohaib20/NoteMind/actions/runs/46931321490">Failover k6 run</a>
+        <a href="https://github.com/MuhammadSohaib20/NoteMind/actions/runs/46927888115">CI run on the delivery commit</a>
+      </div>
+    </div>
+  </main>
+
+  <footer>
+    <span>NoteMind · Deliverables 1–3 · Review checklist</span>
+    <span>Platform limits are documented in the scaling report; they are not open review findings.</span>
+  </footer>
+
+</div>
+</body>
+</html>

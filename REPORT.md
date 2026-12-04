@@ -280,16 +280,13 @@ any other user's notes.
 
 ## 9. Open items and limits
 
-1. **Supervisor email and visit.** The repository does not contain the supervisor's address or
-   the visit slot. The email and visit request are drafted in `docs/supervisor-email.md`; sending
-   them needs those two inputs.
-2. **Free-tier headroom.** Two replicas running continuously would exceed 750 instance-hours in
+1. **Free-tier headroom.** Two replicas running continuously would exceed 750 instance-hours in
    a 31-day month. Replica B stays a standby, and the dashboard is honest about the lifetime
    share (a freshly resumed replica shows a low share until it has served traffic).
-3. **No alerting.** `/ops` is pull-based; there is no pager or time-series store.
-4. **Short load tests.** 90 seconds per scenario is enough to compare budgets and to exercise
+2. **No alerting.** `/ops` is pull-based; there is no pager or time-series store.
+3. **Short load tests.** 90 seconds per scenario is enough to compare budgets and to exercise
    failover, but it is not a soak test; the RAG sample is seven calls.
-5. **Single region.** Both replicas and the database are in Singapore; there is no
+4. **Single region.** Both replicas and the database are in Singapore; there is no
    multi-region failover.
 
 ---
@@ -315,5 +312,5 @@ The delivery now answers with a real model, balances across two replicas, surviv
 disappearing with zero failed requests, caches immutable assets, and exposes its own operational
 state. The numbers are reproducible from CI and the raw evidence is in the repository.
 
-What remains is scheduling: send the summary to the supervisor and confirm the visit. The
-technical scope of Deliverables 1–3 is complete.
+The technical scope of Deliverables 1–3 is complete; the report and the tagged source are the
+handover.

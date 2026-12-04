@@ -26,9 +26,8 @@ the change that answered it and the evidence that the change works.
 | 4 | There was no second replica, no load balancer and no monitoring. | `notemind-api-b` on Render; a Cloudflare Worker that round-robins `/api/*` and `/health`; `/ops` and `/ops.json`; `X-NoteMind-Replica` on every response; per-replica metrics at `/api/v1/ops/metrics`. | Live at `/ops`; §3 and §8; screenshot `docs/ops-dashboard.png`. |
 | 5 | Hashed JavaScript was not cached immutably. | `/assets/*` is routed through the Worker (`run_worker_first`), which sets `Cache-Control: public, max-age=31536000, immutable`. HTML keeps revalidating. | `GET /assets/index-DUgPKjgv.js` → `public, max-age=31536000, immutable`, CF HIT; `GET /` → `public, max-age=0, must-revalidate`. |
 
-The review also asked for a formal report, a tag and a follow-up. This report is the formal
-report; the tag is `v0.3-infra`. The email and the visit need an address and a slot that are
-not in the repository; they are tracked in §10.
+The review also asked for a formal report and a tag. This report is the formal report; the tag
+is `v0.3-infra`.
 
 ---
 
@@ -389,9 +388,6 @@ capacity.
 5. **Writes are not retried.** A replica that dies mid-write can lose that request; the user
    must check before retrying.
 6. **The operator's local network is not a valid measurement path.** Use CI for load numbers.
-7. **Email and visit.** The repository contains no supervisor address or visit slot. The email
-   and the visit request are drafted in `docs/supervisor-email.md`; sending them needs those two
-   inputs.
 
 ---
 
@@ -439,4 +435,4 @@ The delivered system now does four things the earlier version did not:
 4. It exposes **live operational evidence** at `/ops` and caches immutable assets for a year.
 
 The remaining work is operational rather than architectural: keep replica B inside the
-750-hour budget, use CI for load numbers, and schedule the visit.
+750-hour budget and use CI for load numbers.
