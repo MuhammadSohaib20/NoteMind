@@ -3,6 +3,7 @@ import { Collection, GENERAL_COLLECTION_FILTER, Tag, ViewMode } from '../types';
 import { ThemeToggle } from './ThemeToggle';
 import { UserProfileMenu } from './UserProfileMenu';
 import {
+  Activity,
   Brain,
   Home,
   FileText,
@@ -329,8 +330,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
       </div>
 
-      {/* Bottom Settings Link */}
-      <div className="p-3 border-t border-slate-200/80 dark:border-slate-800/80">
+      {/* Bottom Links */}
+      <div className="p-3 border-t border-slate-200/80 dark:border-slate-800/80 space-y-1">
+        <a
+          href="/ops"
+          target="_blank"
+          rel="noreferrer"
+          onClick={() => onCloseMobile?.()}
+          title="Open the live operations dashboard in a new tab"
+          className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100/80 dark:hover:bg-slate-800/60 transition-all"
+        >
+          <Activity className="w-4 h-4" />
+          <span>Operations</span>
+        </a>
         <button
           onClick={() => {
             onNavigate('settings');
