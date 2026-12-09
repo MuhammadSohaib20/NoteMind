@@ -113,6 +113,83 @@ describe('Express REST API Integration Tests', () => {
     expect(existing.body.data.colorIndex).toBe(createdCollectionColorIndex);
   });
 
+  it('5b. GET /api/v1/notes pages on updated_at with the id tiebreaker', async () => {
+    const pageTitles = ['Pagination A', 'Pagination B', 'Pagination C'];
+    const pageNoteIds: string[] = [];
+
+    for (const title of pageTitles) {
+      const created = await request(app)
+        .post('/api/v1/notes')
+        .set('Authorization', `Bearer ${authToken}`)
+        .send({
+          collectionId: createdCollectionId,
+          title,
+          content: `${title} content for the keyset pagination regression test.`,
+        });
+      expect(created.status).toBe(201);
+      pageNoteIds.push(created.body.data.id);
+      // Keep creation timestamps distinct; the test then forces a deliberate
+      // tie below to prove the id half of the composite key.
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+
+    // Touch the oldest note through the API so updated_at order differs from
+    // created_at order. The old bug paged on created_at while ordering by
+    // updated_at, which skipped this note on the second page.
+    const touched = await request(app)
+      .put(`/api/v1/notes/${pageNoteIds[0]}`)
+      .set('Authorization', `Bearer ${authToken}`)
+      .send({ content: 'Pagination A was edited after B and C were created.' });
+    expect(touched.status).toBe(200);
+
+    // Force A and C to share updated_at. A correct keyset page orders the tie
+    // by id DESC; a query that pages only on updated_at cannot promise that
+    // both survive the page boundary exactly once.
+    const db = await getDatabase();
+    await db.query(
+      `UPDATE "notes"
+          SET updated_at = (SELECT updated_at FROM "notes" WHERE id = $1)
+        WHERE id = ANY($2::uuid[])`,
+      [pageNoteIds[0], [pageNoteIds[0], pageNoteIds[2]]]
+    );
+
+    const tied = [pageNoteIds[0], pageNoteIds[2]].sort();
+    const expectedFirstPage = [tied[1], tied[0]];
+
+    const first = await request(app)
+      .get(`/api/v1/notes?collectionId=${createdCollectionId}&limit=2`)
+      .set('Authorization', `Bearer ${authToken}`);
+
+    expect(first.status).toBe(200);
+    expect(first.body.data.map((note: { id: string }) => note.id)).toEqual(expectedFirstPage);
+    expect(first.body.pagination.hasMore).toBe(true);
+    expect(first.body.pagination.nextCursor).toBe(expectedFirstPage[1]);
+
+    const second = await request(app)
+      .get(
+        `/api/v1/notes?collectionId=${createdCollectionId}&limit=2&cursor=${first.body.pagination.nextCursor}`
+      )
+      .set('Authorization', `Bearer ${authToken}`);
+
+    expect(second.status).toBe(200);
+    expect(second.body.data.map((note: { id: string }) => note.id)).toEqual([pageNoteIds[1]]);
+    expect(second.body.pagination.hasMore).toBe(false);
+
+    const seen = [...first.body.data, ...second.body.data].map(
+      (note: { id: string }) => note.id
+    );
+    expect(new Set(seen).size).toBe(pageNoteIds.length);
+
+    for (const id of pageNoteIds) {
+      await request(app)
+        .delete(`/api/v1/notes/${id}`)
+        .set('Authorization', `Bearer ${authToken}`);
+      await request(app)
+        .delete(`/api/v1/notes/${id}/permanent`)
+        .set('Authorization', `Bearer ${authToken}`);
+    }
+  });
+
   it('6. POST /api/v1/tags should create a standalone tag', async () => {
     const res = await request(app)
       .post('/api/v1/tags')

@@ -97,8 +97,9 @@ export const options = {
     'http_req_failed{scenario:crud}': ['rate<0.02'],
     'http_req_failed{scenario:rag}': ['rate<0.05'],
     // A degraded answer means the user got pasted note text, not a model
-    // answer. That is a product failure, not a slow success.
-    rag_degraded: ['rate<0.05'],
+    // answer. That is a product failure, not a slow success, so the budget is
+    // zero rather than a tolerated percentage.
+    rag_degraded: ['rate==0'],
     // Both replicas must actually serve traffic in the baseline run.
     ...replicaThresholds,
   },
@@ -123,6 +124,7 @@ function headerValue(headers, name) {
 function recordReplica(res) {
   const replica = headerValue(res.headers, 'X-NoteMind-Replica') || 'unknown';
   replicaHits.add(1, { replica });
+  return replica;
 }
 
 /** One account for the whole run, cleaned and reseeded each time. */
@@ -231,8 +233,11 @@ export function setup() {
 
 export function healthCheck() {
   const res = http.get(`${BASE_URL}/health`);
-  healthLatency.add(res.timings.duration);
-  recordReplica(res);
+  // Tag the sample with the replica that served it. The aggregate p95 hides
+  // the case where one replica carries all the tail latency; the tagged
+  // trends make that visible without changing the load profile.
+  const replica = recordReplica(res);
+  healthLatency.add(res.timings.duration, { replica });
   check(res, {
     'health 200': (r) => r.status === 200,
     'database ok': (r) => {
@@ -250,15 +255,15 @@ export function notesCrud(data) {
   const auth = authHeaders(data.token);
 
   const list = http.get(`${BASE_URL}/api/v1/notes?limit=20`, { headers: auth });
-  crudLatency.add(list.timings.duration);
-  recordReplica(list);
+  const listReplica = recordReplica(list);
+  crudLatency.add(list.timings.duration, { replica: listReplica });
   check(list, { 'notes list 200': (r) => r.status === 200 });
 
   if (data.noteIds.length > 0) {
     const id = data.noteIds[Math.floor(Math.random() * data.noteIds.length)];
     const one = http.get(`${BASE_URL}/api/v1/notes/${id}`, { headers: auth });
-    crudLatency.add(one.timings.duration);
-    recordReplica(one);
+    const oneReplica = recordReplica(one);
+    crudLatency.add(one.timings.duration, { replica: oneReplica });
     check(one, { 'note get 200': (r) => r.status === 200 });
   }
 
