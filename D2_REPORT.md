@@ -3,7 +3,7 @@
 **Project:** NoteMind  
 **Deliverable:** 2 — Retrieval-Augmented Generation (RAG), Multimodal AI Ingestion & Production Containerization  
 **Status:** Complete  
-**Revised:** 2 December 2026 — Section 3A corrected against live logs and a live re-test; the previous version claimed a `provider` field the API does not return.
+**Revised:** 11 December 2026 — Section 3A carries the final live vector-retrieval proof from the Worker and both replicas; the earlier 2 December correction remains as history.
 
 ---
 
@@ -143,6 +143,26 @@ section, not the note body. (The live response uses emoji headings; they are
 omitted here because the Windows terminal used to capture the JSON mangles
 them.)
 
+**Final verification (11 December 2026).** The final check created a temporary note whose only
+distinctive fact was `The launch code for Project Orion is ORION-1147`, indexed it, and asked
+*"What is the launch code for Project Orion?"* through the Worker and then directly against each
+replica. Every response was a synthesised answer with three cited sources, not the note body.
+
+| Target | Latency | `degraded` | `retrieval` | Sources | Answer length | Contains `ORION-1147` |
+|---|---:|---|---|---:|---:|---|
+| Worker | 2,554 ms | `false` | `vector` | 3 | 179 chars | yes |
+| api-a | 4,446 ms | `false` | `vector` | 3 | 179 chars | yes |
+| api-b | 4,079 ms | `false` | `vector` | 3 | 166 chars | yes |
+
+The answer began `According to your Live RAG verification 11 Dec notes, the launch code for
+Project Orion is ORION-1147` and ended with a Sources section. The temporary note was deleted
+after the test. Raw responses are committed as
+`docs/evidence/live-rag-worker-2026-12-11.json`, `live-rag-api-a-2026-12-11.json` and
+`live-rag-api-b-2026-12-11.json`.
+
+The earlier 2 and 9 December checks exercised the keyword fallback (`ZX-4471`) and remain in
+`docs/evidence/`. The final proof above used the normal vector path on all three targets.
+
 ### B. Typed Note RAG Demo
 - Created a note titled *"Project Delta Launch Notes"* detailing specific dates, milestones, and tech stacks.
 - Asked: *"What are the launch milestones for Project Delta?"*
@@ -155,9 +175,9 @@ them.)
 - **Outcome:** Extracted text matched via vector similarity; model generated accurate grounded answer with `degraded: false`.
 
 ### D. Automated Integration & Regression Suite
-- `npm test` on 2 December 2026: **7 suites, 59 tests, all passing** against a disposable PostgreSQL 16 + pgvector database.
+- `npm test` on 11 December 2026: **7 suites, 60 tests, all passing** against a disposable PostgreSQL 16 + pgvector database (CI run `48246138443`).
 - `npx tsc --noEmit`: clean.
-- Covers RAG vector search, scoped note filtering, multi-user isolation, SSE streaming, generation failover, the replica identity/metrics endpoints, and the note pagination order.
+- Covers RAG vector search, scoped note filtering, multi-user isolation, SSE streaming, generation failover, the replica identity/metrics endpoints, and keyset pagination on `(updated_at, id)` — including a forced `updated_at` tie that proves every note is returned exactly once.
 
 ### E. Containerization & Database Verification
 - Validated complete container stack specification (`Dockerfile`, `compose.yaml`, `.dockerignore`, `docker/entrypoint.sh`).
